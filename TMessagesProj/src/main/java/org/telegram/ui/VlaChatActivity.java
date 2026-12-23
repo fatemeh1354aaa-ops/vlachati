@@ -498,7 +498,18 @@ public final class VlaChatActivity extends Activity {
             }
             String nextSignature = signature.toString();
             if (requestedChatId.equals(lastRenderedChatId)
-                    && nextSignature.equals(lastRenderedMessagesSignature)) return;
+                    && nextSignature.equals(lastRenderedMessagesSignature)) {
+                // A media message row may arrive before its Storage upload and metadata.
+                // Recheck attachments during polling without duplicating existing controls.
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject message = rows.optJSONObject(i);
+                    if (message != null && !"text".equals(message.optString("message_type", "text"))) {
+                        boolean mine = session.userId.equals(message.optString("sender_id", ""));
+                        loadMessageAttachments(message.optString("id", ""), target, mine);
+                    }
+                }
+                return;
+            }
 
             target.removeAllViews();
             if (rows.length() == 0) {
@@ -687,9 +698,19 @@ public final class VlaChatActivity extends Activity {
                 String fileName = file.optString("file_name", "رسانه");
                 String mediaType = file.optString("media_type", "file");
                 if (objectPath.isEmpty()) continue;
+                boolean alreadyShown = false;
+                for (int child = 0; child < target.getChildCount(); child++) {
+                    View existing = target.getChildAt(child);
+                    if (existing.getTag() != null && objectPath.equals(existing.getTag())) {
+                        alreadyShown = true;
+                        break;
+                    }
+                }
+                if (alreadyShown) continue;
                 Button open = button(("image".equals(mediaType) ? "🖼 " :
                         "video".equals(mediaType) ? "▶ " :
                         "audio".equals(mediaType) ? "♫ " : "📎 ") + fileName + " · مشاهده");
+                open.setTag(objectPath);
                 open.setTextColor(mine ? Color.WHITE : PURPLE);
                 open.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
                         mine ? Color.rgb(91, 40, 190) : Color.WHITE));
