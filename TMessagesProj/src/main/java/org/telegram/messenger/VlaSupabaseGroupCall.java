@@ -137,7 +137,6 @@ public final class VlaSupabaseGroupCall {
         try {
             JSONObject body = new JSONObject();
             body.put("status", "ended");
-            body.put("ended_at", java.time.Instant.now().toString());
             String resource = "calls?id=eq." + Uri.encode(callId)
                     + "&initiated_by=eq." + Uri.encode(session.userId);
             VlaSupabaseClient.requestRest(resource, "PATCH", body, session, result -> {
