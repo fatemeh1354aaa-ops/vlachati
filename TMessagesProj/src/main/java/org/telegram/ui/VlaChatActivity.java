@@ -197,6 +197,7 @@ public final class VlaChatActivity extends Activity {
     }
 
     private void showChats() {
+        stopDirectCallWatcher();
         stopMessageSync();
         currentMessagesView = null;
         currentMessagesScroll = null;
@@ -728,6 +729,7 @@ public final class VlaChatActivity extends Activity {
 
     private void openChat(String chatId, String title) {
         if (chatId == null || chatId.isEmpty()) return;
+        stopDirectCallWatcher();
         stopMessageSync();
         currentChatId = chatId;
         lastRenderedChatId = null;
