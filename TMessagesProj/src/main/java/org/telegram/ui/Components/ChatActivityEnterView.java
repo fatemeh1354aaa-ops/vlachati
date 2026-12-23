@@ -7007,42 +7007,10 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void createBotCommandsMenuButton() {
+        // VlaChati: hide Telegram bot command controls from the chat composer.
         if (botCommandsMenuButton != null) {
-            return;
+            botCommandsMenuButton.setVisibility(GONE);
         }
-        botCommandsMenuButton = new BotCommandsMenuView(getContext());
-        botCommandsMenuButton.setOnClickListener(view -> {
-            boolean open = !botCommandsMenuButton.isOpened();
-            botCommandsMenuButton.setOpened(open);
-            try {
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-            } catch (Exception ignore) {}
-            if (hasBotWebView()) {
-                if (open) {
-                    if (emojiViewVisible || botKeyboardViewVisible) {
-                        AndroidUtilities.runOnUIThread(this::openWebViewMenu, 275);
-                        hidePopup(false);
-                        return;
-                    }
-
-                    openWebViewMenu();
-                }
-//                else if (botWebViewMenuContainer != null) {
-//                    botWebViewMenuContainer.dismiss();
-//                }
-                return;
-            }
-
-            if (open) {
-                createBotCommandsMenuContainer();
-                botCommandsMenuContainer.show();
-            } else if (botCommandsMenuContainer != null) {
-                botCommandsMenuContainer.dismiss();
-            }
-        });
-        messageEditTextContainer.addView(botCommandsMenuButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 32, Gravity.BOTTOM | Gravity.LEFT, 8, 6, 8, 6));
-        AndroidUtilities.updateViewVisibilityAnimated(botCommandsMenuButton, false, 1f, false);
-        botCommandsMenuButton.setExpanded(true, false);
     }
 
     private void createBotWebViewButton() {
@@ -7187,16 +7155,9 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void checkBotMenu() {
-        final boolean shouldBeExpanded = (messageEditText == null || TextUtils.isEmpty(messageEditText.getText())) && !(keyboardVisible || waitingForKeyboardOpen || isPopupShowing());
-        if (shouldBeExpanded) {
-            createBotCommandsMenuButton();
-        }
+        // VlaChati: bot command menu is not part of the app interface.
         if (botCommandsMenuButton != null) {
-            boolean wasExpanded = botCommandsMenuButton.expanded;
-            botCommandsMenuButton.setExpanded(shouldBeExpanded, true);
-            if (wasExpanded != botCommandsMenuButton.expanded) {
-                beginDelayedTransition();
-            }
+            botCommandsMenuButton.setVisibility(GONE);
         }
     }
 
@@ -16081,77 +16042,16 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void updateBotButton(boolean animated) {
-        if (!isChat) {
-            return;
-        }
-        if (parentFragment != null && !parentFragment.openAnimationEnded) {
-            animated = false;
-        }
-        boolean hasBotWebView = hasBotWebView();
-        boolean canShowBotsMenu = botMenuButtonType != BotMenuButtonType.NO_BUTTON && dialog_id > 0;
-        boolean wasVisible = botButton != null && botButton.getVisibility() == VISIBLE;
-        if (hasBotWebView || hasBotCommands || hasQuickReplies || botReplyMarkup != null) {
-            if (botReplyMarkup != null) {
-                if (isPopupShowing() && currentPopupContentType == POPUP_CONTENT_BOT_KEYBOARD && botReplyMarkup.is_persistent) {
-                    if (botButton != null && botButton.getVisibility() != GONE) {
-                        botButton.setVisibility(GONE);
-                    }
-                } else {
-                    createBotButton();
-                    if (botButton.getVisibility() != VISIBLE) {
-                        botButton.setVisibility(VISIBLE);
-                    }
-
-                    botButtonDrawable.setIcon(R.drawable.input_bot2, true);
-                    botButton.setContentDescription(getString("AccDescrBotKeyboard", R.string.AccDescrBotKeyboard));
-                }
-            } else {
-                if (!canShowBotsMenu) {
-                    createBotButton();
-                    botButtonDrawable.setIcon(R.drawable.input_bot1, true);
-                    botButton.setContentDescription(getString("AccDescrBotCommands", R.string.AccDescrBotCommands));
-                    botButton.setVisibility(VISIBLE);
-                } else if (botButton != null) {
-                    botButton.setVisibility(GONE);
-                }
-            }
-        } else if (botButton != null) {
+        // VlaChati: keep bot controls hidden while preserving the underlying chat engine.
+        if (botButton != null) {
             botButton.setVisibility(GONE);
         }
-        if (canShowBotsMenu) {
-            createBotCommandsMenuButton();
-        }
-        boolean changed = (botButton != null && botButton.getVisibility() == VISIBLE) != wasVisible;
         if (botCommandsMenuButton != null) {
-            boolean wasWebView = botCommandsMenuButton.isWebView;
-            botCommandsMenuButton.setWebView(botMenuButtonType == BotMenuButtonType.WEB_VIEW);
-            boolean textChanged = botCommandsMenuButton.setMenuText(botMenuButtonType == BotMenuButtonType.COMMANDS ? getString(R.string.BotsMenuTitle) : botMenuWebViewTitle);
-            AndroidUtilities.updateViewVisibilityAnimated(botCommandsMenuButton, canShowBotsMenu, 0.5f, animated);
-            changed = changed || textChanged || wasWebView != botCommandsMenuButton.isWebView;
+            botCommandsMenuButton.setVisibility(GONE);
         }
-        if (changed && animated) {
-            beginDelayedTransition();
-
-            boolean show = botButton != null && botButton.getVisibility() == VISIBLE;
-            if (show != wasVisible && botButton != null) {
-                botButton.setVisibility(VISIBLE);
-                if (show) {
-                    botButton.setAlpha(0f);
-                    botButton.setScaleX(0.1f);
-                    botButton.setScaleY(0.1f);
-                } else if (!show) {
-                    botButton.setAlpha(1f);
-                    botButton.setScaleX(1f);
-                    botButton.setScaleY(1f);
-                }
-                AndroidUtilities.updateViewVisibilityAnimated(botButton, show, 0.1f, true, 1f, true, a -> {
-                    if (scheduledButton != null) {
-                        scheduledButton.setTranslationX(scheduledButton.getTranslationX());
-                    }
-                });
-            }
+        if (botWebViewButton != null) {
+            botWebViewButton.setVisibility(GONE);
         }
-        updateFieldRight(botButton != null && botButton.getVisibility() == VISIBLE && TextUtils.isEmpty(messageEditText == null ? "" : AndroidUtilities.getTrimmedString(messageEditText.getTextToUse())) ? 2 : lastAttachVisible);
     }
 
     public boolean isRtlText() {
@@ -16191,81 +16091,17 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void setButtons(MessageObject messageObject, boolean openBotKeyboard, boolean openKeyboard) {
-        if (replyingMessageObject != null && replyingMessageObject == botButtonsMessageObject && replyingMessageObject != messageObject) {
-            botMessageObject = messageObject;
-            return;
-        }
-        if (botButtonsMessageObject != null && botButtonsMessageObject == messageObject || botButtonsMessageObject == null && messageObject == null) {
-            return;
-        }
-        if (botKeyboardView == null) {
-            botKeyboardView = new BotKeyboardView(parentActivity, resourcesProvider) {
-                @Override
-                public void setTranslationY(float translationY) {
-                    super.setTranslationY(translationY);
-                    if (panelAnimation != null && animatingContentType == 1) {
-                        delegate.bottomPanelTranslationYChanged(translationY);
-                    }
-                }
-            };
-            botKeyboardView.setVisibility(GONE);
-            botKeyboardViewVisible = false;
-            botKeyboardView.setDelegate(button -> {
-                boolean replyingIsTopicStarter = replyingMessageObject != null && parentFragment != null && parentFragment.isTopic && parentFragment.getTopicId() == replyingMessageObject.getId();
-                MessageObject object = replyingMessageObject != null && !replyingIsTopicStarter || BotForumHelper.isBotForum(currentAccount, dialog_id) ? replyingMessageObject : (DialogObject.isChatDialog(dialog_id) ? botButtonsMessageObject : null);
-                boolean open = didPressedBotButton(button, object, replyingMessageObject != null && !replyingIsTopicStarter ? replyingMessageObject : botButtonsMessageObject);
-                if (replyingMessageObject != null && !replyingIsTopicStarter) {
-                    openKeyboardInternal();
-                    setButtons(botMessageObject, false);
-                } else if (botButtonsMessageObject != null && botButtonsMessageObject.messageOwner.reply_markup.single_use) {
-                    if (open) {
-                        openKeyboardInternal();
-                    } else {
-                        showPopup(0, POPUP_CONTENT_EMOJI_KEYBOARD);
-                    }
-                    SharedPreferences preferences = MessagesController.getMainSettings(currentAccount);
-                    preferences.edit().putInt("answered_" + getTopicKeyString(), botButtonsMessageObject.getId()).commit();
-                }
-                if (delegate != null) {
-                    delegate.onMessageSend(null, true, 0, 0, 0);
-                }
-            });
-            viewParentForEmojiView.addView(botKeyboardView);
-        }
+        // VlaChati: do not display Telegram bot reply keyboards in the chat UI.
         botButtonsMessageObject = messageObject;
-        botReplyMarkup = messageObject != null && messageObject.messageOwner.reply_markup instanceof TLRPC.TL_replyKeyboardMarkup ? (TLRPC.TL_replyKeyboardMarkup) messageObject.messageOwner.reply_markup : null;
-
-        botKeyboardView.setPanelHeight(AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y ? keyboardHeightLand : keyboardHeight);
-
-        if (botReplyMarkup != null) {
-            SharedPreferences preferences = MessagesController.getMainSettings(currentAccount);
-            boolean showPopup = true;
-            if (botButtonsMessageObject != replyingMessageObject) {
-                if (messageObject != null && (
-                        botReplyMarkup.single_use && preferences.getInt("answered_" + getTopicKeyString(), 0) == messageObject.getId() ||
-                        !botReplyMarkup.is_persistent && preferences.getInt("closed_botkeyboard_" + getTopicKeyString(), 0) == messageObject.getId()
-                )) {
-                    showPopup = false;
-                }
-            }
-            if (!openBotKeyboard) {
-                showPopup = false;
-            }
-            botKeyboardView.setButtons(botReplyMarkup);
-            if (showPopup && (messageEditText == null || messageEditText.length() == 0) && !isPopupShowing()) {
-                showPopup(1, POPUP_CONTENT_BOT_KEYBOARD);
-            }
-        } else {
-            if (isPopupShowing() && currentPopupContentType == POPUP_CONTENT_BOT_KEYBOARD) {
-                if (openKeyboard) {
-                    clearBotButtonsOnKeyboardOpen = true;
-                    openKeyboardInternal();
-                } else {
-                    showPopup(0, POPUP_CONTENT_BOT_KEYBOARD);
-                }
-            }
+        botReplyMarkup = null;
+        botKeyboardViewVisible = false;
+        if (botKeyboardView != null) {
+            botKeyboardView.setVisibility(GONE);
         }
-        updateBotButton(true);
+        if (isPopupShowing() && currentPopupContentType == POPUP_CONTENT_BOT_KEYBOARD) {
+            showPopup(0, POPUP_CONTENT_BOT_KEYBOARD);
+        }
+        updateBotButton(false);
     }
 
     public boolean didPressedBotButton(final TL_keyboard.KeyboardButtonProto button, final MessageObject replyMessageObject, final MessageObject messageObject) {
