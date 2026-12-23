@@ -41,6 +41,13 @@ import org.telegram.messenger.VlaSupabaseClient;
 import org.telegram.messenger.VlaSupabaseChannels;
 import org.telegram.messenger.VlaSupabaseMessaging;
 import org.telegram.messenger.VlaSupabaseRealtime;
+import org.telegram.messenger.VlaSupabaseGroupCall;
+import org.telegram.messenger.VlaIceServers;
+import org.webrtc.AudioSource;
+import org.webrtc.AudioTrack;
+import org.webrtc.MediaConstraints;
+import org.webrtc.PeerConnectionFactory;
+import org.webrtc.audio.JavaAudioDeviceModule;
 
 /**
  * VlaChati's Supabase-backed launcher and basic chat client.
@@ -78,6 +85,13 @@ public final class VlaChatActivity extends Activity {
     private boolean phoneContactsPermissionRequestedThisRun;
     private VlaSupabaseRealtime messageRealtime;
     private volatile boolean realtimeConnected;
+    private PeerConnectionFactory callPeerFactory;
+    private JavaAudioDeviceModule callAudioModule;
+    private AudioSource callAudioSource;
+    private AudioTrack callAudioTrack;
+    private VlaSupabaseGroupCall activeGroupCall;
+    private AlertDialog activeCallDialog;
+    private boolean callMuted;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -728,6 +742,10 @@ public final class VlaChatActivity extends Activity {
         header.addView(chatInfo, wrapParams());
         chatInfo.setVisibility(View.GONE);
         chatInfo.setOnClickListener(v -> showChannelActions(chatId, title));
+        Button voiceCall = button("گفتگوی صوتی گروهی");
+        header.addView(voiceCall, wrapParams());
+        voiceCall.setVisibility(View.GONE);
+        voiceCall.setOnClickListener(v -> startGroupVoiceCall(chatId, title, voiceCall));
         ScrollView scroll = new ScrollView(this);
         LinearLayout messages = new LinearLayout(this);
         messages.setOrientation(LinearLayout.VERTICAL);
@@ -755,6 +773,7 @@ public final class VlaChatActivity extends Activity {
             JSONObject chat = details.data;
             String type = chat.optString("chat_type", "direct");
             currentIsChannel = "channel".equals(type);
+            voiceCall.setVisibility("group".equals(type) ? View.VISIBLE : View.GONE);
             String memberQuery = "chat_members?select=role&chat_id=eq." + Uri.encode(chatId)
                     + "&user_id=eq." + Uri.encode(session.userId) + "&limit=1";
             VlaSupabaseClient.requestRest(memberQuery, "GET", null, session, membership -> {
@@ -786,6 +805,136 @@ public final class VlaChatActivity extends Activity {
                 }
             });
         });
+    }
+
+
+    private void startGroupVoiceCall(String chatId, String title, Button trigger) {
+        if (activeGroupCall != null) {
+            toast("همین حالا در یک گفتگوی صوتی هستی.");
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 7310);
+            toast("برای شروع گفتگوی صوتی، اجازهٔ میکروفون را بده و دوباره روی دکمه بزن.");
+            return;
+        }
+        trigger.setEnabled(false);
+        try {
+            PeerConnectionFactory.initialize(
+                    PeerConnectionFactory.InitializationOptions.builder(getApplicationContext())
+                            .createInitializationOptions());
+            callAudioModule = JavaAudioDeviceModule.builder(getApplicationContext()).createAudioDeviceModule();
+            callPeerFactory = PeerConnectionFactory.builder()
+                    .setAudioDeviceModule(callAudioModule)
+                    .createPeerConnectionFactory();
+            callAudioSource = callPeerFactory.createAudioSource(new MediaConstraints());
+            callAudioTrack = callPeerFactory.createAudioTrack("vlachati-group-audio", callAudioSource);
+            callAudioTrack.setEnabled(true);
+            VlaSupabaseGroupCall.start(this, chatId, callPeerFactory, callAudioTrack,
+                    VlaIceServers.publicStunServers(), new VlaSupabaseGroupCall.Listener() {
+                @Override public void onJoined(String callId) {
+                    runOnUiThread(() -> showGroupCallControls(title));
+                }
+                @Override public void onPeerState(String userId,
+                        org.webrtc.PeerConnection.IceConnectionState state) {
+                    // Connection state is reflected by the call controls; no user IDs are exposed here.
+                }
+                @Override public void onError(String error) {
+                    runOnUiThread(() -> toast("خطای گفتگوی صوتی: " + safe(error)));
+                }
+                @Override public void onEnded() {
+                    runOnUiThread(() -> {
+                        dismissCallDialog();
+                        releaseCallMedia();
+                        toast("گفتگوی صوتی پایان یافت.");
+                    });
+                }
+            }, result -> runOnUiThread(() -> {
+                trigger.setEnabled(true);
+                if (!result.success) {
+                    releaseCallMedia();
+                    toast("شروع گفتگوی صوتی ناموفق بود: " + safe(result.error));
+                } else {
+                    activeGroupCall = result.data;
+                }
+            }));
+        } catch (Exception e) {
+            trigger.setEnabled(true);
+            releaseCallMedia();
+            toast("راه‌اندازی میکروفون یا WebRTC ناموفق بود.");
+        }
+    }
+
+    private void showGroupCallControls(String title) {
+        if (isFinishing() || activeGroupCall == null) return;
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(24, 16, 24, 8);
+        TextView state = text("گفتگوی صوتی گروهی فعال است", 16, DARK, true);
+        panel.addView(state);
+        Button mute = button("بی‌صدا کردن میکروفون");
+        panel.addView(mute, marginParams());
+        mute.setOnClickListener(v -> {
+            callMuted = !callMuted;
+            activeGroupCall.setMuted(callMuted);
+            mute.setText(callMuted ? "فعال کردن میکروفون" : "بی‌صدا کردن میکروفون");
+        });
+        Button end = button("پایان گفتگو");
+        panel.addView(end, marginParams());
+        activeCallDialog = new AlertDialog.Builder(this).setTitle(title)
+                .setView(panel).setCancelable(false).create();
+        end.setOnClickListener(v -> {
+            if (activeGroupCall != null) {
+                VlaSupabaseGroupCall call = activeGroupCall;
+                activeGroupCall = null;
+                call.stop();
+            }
+            dismissCallDialog();
+            releaseCallMedia();
+        });
+        activeCallDialog.show();
+    }
+
+    private void dismissCallDialog() {
+        if (activeCallDialog != null) {
+            activeCallDialog.dismiss();
+            activeCallDialog = null;
+        }
+    }
+
+    private void releaseCallMedia() {
+        callMuted = false;
+        if (callAudioTrack != null) {
+            callAudioTrack.setEnabled(false);
+            callAudioTrack.dispose();
+            callAudioTrack = null;
+        }
+        if (callAudioSource != null) {
+            callAudioSource.dispose();
+            callAudioSource = null;
+        }
+        if (callPeerFactory != null) {
+            callPeerFactory.dispose();
+            callPeerFactory = null;
+        }
+        if (callAudioModule != null) {
+            callAudioModule.release();
+            callAudioModule = null;
+        }
+        activeGroupCall = null;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (activeGroupCall != null) {
+            VlaSupabaseGroupCall call = activeGroupCall;
+            activeGroupCall = null;
+            call.stop();
+        }
+        dismissCallDialog();
+        releaseCallMedia();
+        super.onDestroy();
     }
 
     private void loadMessages(LinearLayout target) {
