@@ -374,9 +374,7 @@ public final class VlaChatActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_PHONE_CONTACTS) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                if (listContainer != null && currentChatId == null) showPhoneContacts();
-            }
+            // The phonebook is loaded when the user opens the Contacts screen.
         }
     }
 
