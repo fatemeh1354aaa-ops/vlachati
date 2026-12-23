@@ -417,18 +417,22 @@ public final class VlaChatRepository {
     public static void sendAttachment(VlaSupabaseClient.Session s, String chatId, byte[] bytes,
             String fileName, String mimeType, String messageType, Callback<String> cb) {
         if (!validSession(s, cb)) return;
-        if (bytes == null || bytes.length == 0 || bytes.length > 20 * 1024 * 1024
+        if (chatId == null || !chatId.matches("(?i)^[0-9a-f-]{36}$")
+                || bytes == null || bytes.length == 0 || bytes.length > 20 * 1024 * 1024
                 || fileName == null || fileName.trim().isEmpty()
                 || !java.util.Arrays.asList("image", "video", "audio", "file").contains(messageType)) {
             cb.onComplete(VlaSupabaseClient.Result.fail("Invalid file or unsupported attachment type (20 MB max).", 400));
             return;
         }
         String safeName = fileName.replaceAll("[^A-Za-z0-9._-]", "_");
-        String objectPath = s.userId + "/" + java.util.UUID.randomUUID() + "_" + safeName;
+        String objectPath = chatId + "/" + s.userId + "/" + java.util.UUID.randomUUID() + "_" + safeName;
         JSONObject message = json("chat_id", chatId, "sender_id", s.userId,
                 "body", safeName, "message_type", messageType);
-        VlaSupabaseClient.requestRest("messages", "POST", message, s, created -> {
-            if (!created.success) { cb.onComplete(VlaSupabaseClient.Result.fail(created.error, created.statusCode)); return; }
+        VlaSupabaseClient.requestRest("messages?select=id", "POST", message, s, created -> {
+            if (!created.success) {
+                cb.onComplete(VlaSupabaseClient.Result.fail(created.error, created.statusCode));
+                return;
+            }
             try {
                 JSONArray rows = new JSONArray(created.data == null ? "[]" : created.data);
                 if (rows.length() == 0) throw new Exception("Missing message id");
@@ -441,14 +445,16 @@ public final class VlaChatRepository {
                         cb.onComplete(VlaSupabaseClient.Result.fail(uploaded.error, uploaded.statusCode));
                         return;
                     }
-                    JSONObject attachment = json("message_id", messageId, "uploaded_by", s.userId,
-                            "bucket_id", "chat-media", "object_path", objectPath,
+                    JSONObject attachment = json("message_id", messageId, "chat_id", chatId,
+                            "uploaded_by", s.userId, "bucket_id", "chat-media",
+                            "object_path", objectPath, "media_type", messageType,
                             "mime_type", mimeType == null ? "application/octet-stream" : mimeType,
-                            "size_bytes", bytes.length);
-                    VlaSupabaseClient.requestRest("attachments", "POST", attachment, s, saved -> {
-                        if (saved.success) cb.onComplete(VlaSupabaseClient.Result.ok(messageId, saved.statusCode));
-                        else cb.onComplete(VlaSupabaseClient.Result.fail(saved.error, saved.statusCode));
-                    });
+                            "file_name", safeName, "file_size", bytes.length);
+                    VlaSupabaseClient.requestRest("message_attachments?select=id", "POST",
+                            attachment, s, saved -> {
+                                if (saved.success) cb.onComplete(VlaSupabaseClient.Result.ok(messageId, saved.statusCode));
+                                else cb.onComplete(VlaSupabaseClient.Result.fail(saved.error, saved.statusCode));
+                            });
                 });
             } catch (Exception e) {
                 cb.onComplete(VlaSupabaseClient.Result.fail("Could not save attachment metadata.", created.statusCode));
@@ -456,10 +462,10 @@ public final class VlaChatRepository {
         });
     }
 
-    /** Load attachment metadata; private URLs must be requested with createSignedStorageUrl. */
+    /** Load attachment metadata from the actual message_attachments table. */
     public static void loadAttachments(VlaSupabaseClient.Session s, String messageId, Callback<JSONArray> cb) {
         if (!validSession(s, cb)) return;
-        String q = "attachments?select=id,message_id,bucket_id,object_path,mime_type,size_bytes,created_at"
+        String q = "message_attachments?select=id,message_id,chat_id,bucket_id,object_path,media_type,mime_type,file_name,file_size,created_at"
                 + "&message_id=eq." + Uri.encode(messageId == null ? "" : messageId)
                 + "&order=created_at.asc";
         VlaSupabaseClient.requestRest(q, "GET", null, s, r -> cb.onComplete(parseArray(r)));
