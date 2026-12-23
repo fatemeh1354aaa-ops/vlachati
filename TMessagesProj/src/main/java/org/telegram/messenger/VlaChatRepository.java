@@ -38,6 +38,33 @@ public final class VlaChatRepository {
                 result -> callback.onComplete(parseArray(result)));
     }
 
+    /** Load a Supabase chat's metadata for group/channel routing and management. */
+    public static void loadChatDetails(
+            VlaSupabaseClient.Session session, String chatId, Callback<JSONObject> callback
+    ) {
+        if (!validSession(session, callback)) return;
+        if (chatId == null || !chatId.matches("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")) {
+            callback.onComplete(VlaSupabaseClient.Result.fail("Invalid chat id.", 400));
+            return;
+        }
+        String resource = "chats?select=id,chat_type,title,description,visibility,created_by,avatar_url,created_at"
+                + "&id=eq." + Uri.encode(chatId) + "&limit=1";
+        VlaSupabaseClient.requestRest(resource, "GET", null, session, result -> {
+            if (!result.success) {
+                callback.onComplete(VlaSupabaseClient.Result.fail(result.error, result.statusCode));
+                return;
+            }
+            try {
+                JSONArray rows = new JSONArray(result.data == null ? "[]" : result.data);
+                callback.onComplete(rows.length() == 0
+                        ? VlaSupabaseClient.Result.fail("Chat not found or access denied.", 404)
+                        : VlaSupabaseClient.Result.ok(rows.getJSONObject(0), result.statusCode));
+            } catch (Exception e) {
+                callback.onComplete(VlaSupabaseClient.Result.fail("Invalid chat metadata.", 500));
+            }
+        });
+    }
+
     /** Load the newest messages for a chat. RLS verifies membership on the server. */
     public static void loadMessages(
             VlaSupabaseClient.Session session,
