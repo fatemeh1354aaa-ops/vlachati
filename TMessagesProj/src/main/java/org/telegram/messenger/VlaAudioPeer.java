@@ -26,6 +26,14 @@ public final class VlaAudioPeer {
     private PeerConnection pc;
     private boolean closed, remoteReady;
 
+    /** Convenience constructor for direct one-to-one audio/video signaling peers. */
+    public VlaAudioPeer(PeerConnectionFactory factory, AudioTrack localAudio,
+            VlaCallSignaling signaling, String callId, String chatId,
+            String remoteId, Listener listener) {
+        this(factory, localAudio, VlaIceServers.publicStunServers(), signaling,
+                callId, chatId, remoteId, listener);
+    }
+
     public VlaAudioPeer(PeerConnectionFactory factory, AudioTrack localAudio,
             List<PeerConnection.IceServer> servers, VlaCallSignaling signaling,
             String callId, String chatId, String remoteId, Listener listener) {
