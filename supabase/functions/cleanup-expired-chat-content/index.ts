@@ -48,11 +48,12 @@ Deno.serve(async (req: Request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  // Keep generic audio/music files. Voice notes use their own "voice" message_type.
+  // Current app attachment types: image, video, audio (voice notes and music), file.
   const rules = [
     { type: "video", days: 3 },
     { type: "image", days: 4 },
-    { type: "voice", days: 4 },
+    { type: "audio", days: 4 },
+    { type: "file", days: 4 },
     { type: "text", days: 4 },
   ];
 
