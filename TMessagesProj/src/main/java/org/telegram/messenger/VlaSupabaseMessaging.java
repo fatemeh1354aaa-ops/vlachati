@@ -22,6 +22,29 @@ public final class VlaSupabaseMessaging {
         void onComplete(VlaSupabaseClient.Result<T> result);
     }
 
+
+    /**
+     * Mirror an outgoing plain-text message to Supabase when this Telegram
+     * dialog already has a verified per-user UUID mapping. Telegram's existing
+     * send path remains intact during the staged migration.
+     */
+    public static void mirrorOutgoingText(long telegramDialogId, String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        android.content.Context context = ApplicationLoader.applicationContext;
+        if (context == null) return;
+        VlaSupabaseClient.Result<VlaSupabaseClient.Session> restored =
+                VlaSupabaseClient.restoreSession(context);
+        if (!restored.success || restored.data == null) return;
+
+        VlaSupabaseChatIdMapper.resolve(telegramDialogId, restored.data, mapping -> {
+            if (!mapping.success || mapping.data == null) return;
+            sendText(mapping.data, text, null, restored.data, result -> {
+                // Supabase mirroring is best-effort; do not interrupt Telegram's
+                // established local/MTProto send flow if migration is incomplete.
+            });
+        });
+    }
+
     /** Send a text message to a Supabase chat. */
     public static void sendText(String chatId, String text, String replyToId,
             VlaSupabaseClient.Session session, Callback<JSONObject> callback) {
