@@ -57,14 +57,17 @@ public final class VlaSupabaseGroupCall {
                     saved.error, saved.statusCode));
             return;
         }
+        List<PeerConnection.IceServer> configuredIceServers =
+                (iceServers == null || iceServers.isEmpty())
+                        ? VlaIceServers.publicStunServers() : iceServers;
         if (!isUuid(supabaseChatId) || factory == null || localAudio == null
-                || iceServers == null || listener == null) {
+                || configuredIceServers.isEmpty() || listener == null) {
             callback.onComplete(VlaSupabaseClient.Result.<VlaSupabaseGroupCall>fail(
                     "A valid Supabase group, audio track and ICE configuration are required.", 400));
             return;
         }
         VlaSupabaseGroupCall call = new VlaSupabaseGroupCall(saved.data, supabaseChatId,
-                factory, localAudio, iceServers, listener);
+                factory, localAudio, configuredIceServers, listener);
         call.create(callback);
     }
 
