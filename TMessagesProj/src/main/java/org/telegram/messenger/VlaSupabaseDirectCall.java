@@ -29,6 +29,7 @@ public final class VlaSupabaseDirectCall {
     private boolean active;
     private String lastIncomingId;
     private final Runnable incomingTick = this::pollIncoming;
+    private final Runnable statusTick = this::pollCallStatus;
 
     public VlaSupabaseDirectCall(VlaSupabaseClient.Session session, String chatId,
             org.webrtc.PeerConnectionFactory factory, org.webrtc.AudioTrack audio,
@@ -107,6 +108,7 @@ public final class VlaSupabaseDirectCall {
                     createPeer(remoteUserId);
                     peer.offer();
                     startSignalPolling();
+                    startStatusPolling();
                     if (callback != null) callback.onComplete(VlaSupabaseClient.Result.ok(callId, 200));
                 } catch (Exception e) {
                     fail(callback, "ساخت تماس ناموفق بود.");
@@ -136,6 +138,7 @@ public final class VlaSupabaseDirectCall {
             main.removeCallbacks(incomingTick);
             createPeer(callerId);
             startSignalPolling();
+            startStatusPolling();
             if (callback != null) callback.onComplete(VlaSupabaseClient.Result.ok(Boolean.TRUE, 200));
         });
     }
@@ -166,6 +169,41 @@ public final class VlaSupabaseDirectCall {
         signalPoller.start();
     }
 
+    private void startStatusPolling() {
+        main.removeCallbacks(statusTick);
+        main.postDelayed(statusTick, 1500);
+    }
+
+    private void pollCallStatus() {
+        if (!active || callId == null) return;
+        String id = callId;
+        VlaSupabaseClient.requestRest("calls?select=status&id=eq." + Uri.encode(id)
+                + "&limit=1", "GET", null, session, result -> {
+            if (!active || !id.equals(callId)) return;
+            if (result.success) {
+                try {
+                    JSONArray rows = new JSONArray(result.data);
+                    if (rows.length() == 0) {
+                        finishLocal();
+                        listener.onEnded();
+                        return;
+                    }
+                    String status = rows.getJSONObject(0).optString("status", "");
+                    if ("ended".equals(status) || "rejected".equals(status)) {
+                        finishLocal();
+                        listener.onEnded();
+                        return;
+                    }
+                } catch (Exception e) {
+                    listener.onError("وضعیت تماس قابل‌خواندن نیست.");
+                }
+            } else {
+                listener.onError(result.error);
+            }
+            if (active) main.postDelayed(statusTick, 1800);
+        });
+    }
+
     public void end() {
         if (!active || callId == null) return;
         String endingId = callId;
@@ -183,6 +221,7 @@ public final class VlaSupabaseDirectCall {
 
     private void finishLocal() {
         active = false;
+        main.removeCallbacks(statusTick);
         if (signalPoller != null) {
             signalPoller.stop();
             signalPoller = null;
