@@ -31,6 +31,7 @@ import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 
@@ -38,6 +39,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.UserObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.VlaSupabaseChatIdMapper;
@@ -827,7 +830,8 @@ public final class VlaChatActivity extends Activity {
         }
         VlaSupabaseChatIdMapper.resolveLegacyDialogId(supabaseChatId, session, mapping -> {
             if (!mapping.success) {
-                toast(safe(mapping.error));
+                if (mapping.statusCode == 404) showMtprotoLinkPicker(supabaseChatId, true, video);
+                else toast(safe(mapping.error));
                 return;
             }
             long dialogId = mapping.data;
@@ -855,7 +859,8 @@ public final class VlaChatActivity extends Activity {
         }
         VlaSupabaseChatIdMapper.resolveLegacyDialogId(supabaseChatId, session, mapping -> {
             if (!mapping.success) {
-                toast(safe(mapping.error));
+                if (mapping.statusCode == 404) showMtprotoLinkPicker(supabaseChatId, false, false);
+                else toast(safe(mapping.error));
                 return;
             }
             long dialogId = mapping.data;
@@ -878,6 +883,66 @@ public final class VlaChatActivity extends Activity {
             VoIPHelper.startCall(chat, null, null, existingCall == null,
                     this, null, AccountInstance.getInstance(account));
         });
+    }
+
+
+    private void showMtprotoLinkPicker(String supabaseChatId, boolean direct, boolean video) {
+        if (!hasMtprotoAccount()) {
+            toast("ابتدا باید حساب تلگرام را فعال کنی.");
+            return;
+        }
+        int account = getCallAccount();
+        MessagesController controller = MessagesController.getInstance(account);
+        if (!controller.dialogsLoaded && controller.getAllDialogs().isEmpty()) {
+            controller.loadDialogs(0, 0, 100, false);
+            toast("فهرست گفتگوهای تلگرام در حال بارگذاری است؛ دوباره دکمهٔ تماس را بزن.");
+            return;
+        }
+        ArrayList<Long> ids = new ArrayList<>();
+        ArrayList<String> labels = new ArrayList<>();
+        long selfId = UserConfig.getInstance(account).getClientUserId();
+        for (TLRPC.Dialog dialog : controller.getAllDialogs()) {
+            if (dialog == null || dialog.peer == null) continue;
+            long dialogId = DialogObject.getPeerDialogId(dialog.peer);
+            if (direct) {
+                if (dialogId <= 0 || dialogId == selfId) continue;
+                TLRPC.User user = controller.getUser(dialogId);
+                if (user == null) continue;
+                ids.add(dialogId);
+                labels.add(UserObject.getUserName(user));
+            } else {
+                if (dialogId >= 0 || dialogId == Long.MIN_VALUE) continue;
+                TLRPC.Chat chat = controller.getChat(-dialogId);
+                if (chat == null) continue;
+                ids.add(dialogId);
+                labels.add(chat.title == null ? "گروه تلگرام" : chat.title);
+            }
+        }
+        if (ids.isEmpty()) {
+            toast(direct ? "مخاطب تلگرامی برای اتصال پیدا نشد." : "گروه تلگرامی برای اتصال پیدا نشد.");
+            return;
+        }
+        CharSequence[] choices = labels.toArray(new CharSequence[0]);
+        new AlertDialog.Builder(this)
+                .setTitle(direct ? "انتخاب مخاطب متناظر تلگرام" : "انتخاب گروه متناظر تلگرام")
+                .setItems(choices, (dialog, which) -> {
+                    long selectedDialogId = ids.get(which);
+                    new AlertDialog.Builder(this)
+                            .setTitle("اتصال گفتگو")
+                            .setMessage("این گفتگوی تلگرام به گفتگوی VlaChati متصل شود؟")
+                            .setNegativeButton("لغو", null)
+                            .setPositiveButton("اتصال", (d, w) ->
+                                    VlaSupabaseChatIdMapper.register(selectedDialogId, supabaseChatId,
+                                            session, saved -> {
+                                        if (!saved.success) {
+                                            toast("اتصال گفتگو ناموفق بود: " + safe(saved.error));
+                                        } else if (direct) {
+                                            startMtprotoDirectCall(supabaseChatId, video);
+                                        } else {
+                                            startMtprotoGroupCall(supabaseChatId);
+                                        }
+                                    })).show();
+                }).show();
     }
 
     private void loadMessages(LinearLayout target) {
