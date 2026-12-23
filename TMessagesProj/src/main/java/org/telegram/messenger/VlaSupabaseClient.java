@@ -508,7 +508,9 @@ public final class VlaSupabaseClient {
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             if (endpoint.startsWith(REST_PATH)) {
-                connection.setRequestProperty("Prefer", endpoint.contains("on_conflict=")\n                        ? "resolution=merge-duplicates,return=representation"\n                        : "return=representation");
+                connection.setRequestProperty("Prefer", endpoint.contains("on_conflict=")
+                        ? "resolution=merge-duplicates,return=representation"
+                        : "return=representation");
             }
             connection.setRequestProperty("Authorization",
                     "Bearer " + (accessToken == null || accessToken.isEmpty()
