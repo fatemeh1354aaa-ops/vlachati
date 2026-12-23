@@ -211,7 +211,7 @@ public class SharedConfig {
     public final static int SAVE_TO_GALLERY_FLAG_CHANNELS = 4;
 
     @PushListenerController.PushType
-    public static int pushType = PushListenerController.PUSH_TYPE_FIREBASE;
+    public static int pushType = PushListenerController.PUSH_TYPE_NONE;
     public static String pushString = "";
     public static String pushStringStatus = "";
     public static long pushStringGetTimeStart;
@@ -532,7 +532,7 @@ public class SharedConfig {
             allowScreenCapture = preferences.getBoolean("allowScreenCapture", false);
             lastLocalId = preferences.getInt("lastLocalId", -210000);
             pushString = preferences.getString("pushString2", "");
-            pushType = preferences.getInt("pushType", PushListenerController.PUSH_TYPE_FIREBASE);
+            pushType = preferences.getInt("pushType", PushListenerController.PUSH_TYPE_NONE);
             pushStatSent = preferences.getBoolean("pushStatSent", false);
             passportConfigJson = preferences.getString("passportConfigJson", "");
             passportConfigHash = preferences.getInt("passportConfigHash", 0);
