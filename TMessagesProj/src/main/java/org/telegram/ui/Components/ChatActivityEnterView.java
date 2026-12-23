@@ -5311,57 +5311,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void createBotButton() {
-        // VlaChati: Telegram bot launcher is not part of this app.
-        return;
-        if (botButton != null) {
-            return;
-        }
-        botButton = new ImageView(getContext()) {
-            @Override
-            public void setAlpha(float alpha) {
-                super.setAlpha(alpha);
-                if (scheduledButton != null) {
-                    scheduledButton.setTranslationX(scheduledButton.getTranslationX());
-                }
-            }
-        };
-        botButton.setImageDrawable(botButtonDrawable = new ReplaceableIconDrawable(getContext()));
-        ThemeBind.drawableColorFilter(this, botButtonDrawable, Theme.key_glass_defaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
-        botButtonDrawable.setIcon(R.drawable.input_bot2, false);
-        botButton.setScaleType(ImageView.ScaleType.CENTER);
-        ThemeBind.selectorBackground(botButton, Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
-        botButton.setVisibility(GONE);
-        AndroidUtilities.updateViewVisibilityAnimated(botButton, false, 0.1f, false);
-        attachLayout.addView(botButton, 0, LayoutHelper.createLinear(DEFAULT_HEIGHT, DEFAULT_HEIGHT));
-        botButton.setOnClickListener(v -> {
-//            if (hasBotWebView() && botCommandsMenuIsShowing()) {
-//                botWebViewMenuContainer.dismiss(v::callOnClick);
-//                return;
-//            }
-            if (searchingType != 0) {
-                setSearchingTypeInternal(0, false);
-                emojiView.closeSearch(false);
-                if (messageEditText != null) {
-                    messageEditText.requestFocus();
-                }
-            }
-            if (botReplyMarkup != null) {
-                if (!isPopupShowing() || currentPopupContentType != POPUP_CONTENT_BOT_KEYBOARD) {
-                    showPopup(1, POPUP_CONTENT_BOT_KEYBOARD);
-                } else if (isPopupShowing() && currentPopupContentType == POPUP_CONTENT_BOT_KEYBOARD) {
-                    showPopup(0, POPUP_CONTENT_BOT_KEYBOARD, true, false);
-                }
-            } else if (hasBotCommands || hasQuickReplies) {
-                setFieldText("/");
-                if (messageEditText != null) {
-                    messageEditText.requestFocus();
-                }
-                openKeyboard();
-            }
-            if (stickersExpanded) {
-                setStickersExpanded(false, false, false);
-            }
-        });
+        // VlaChati does not use Telegram's bot launcher.
     }
 
     private void createDoneButton(boolean bounceable) {
