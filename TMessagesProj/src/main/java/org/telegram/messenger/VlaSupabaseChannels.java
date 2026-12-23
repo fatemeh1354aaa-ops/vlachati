@@ -260,17 +260,65 @@ public final class VlaSupabaseChannels {
     }
 
     /** Load channel members and their public profile fields. */
+    /** Load channel memberships and resolve public profile fields without relying on an implicit FK join. */
     public static void loadChannelMembers(String channelId,
             VlaSupabaseClient.Session session, Callback<JSONArray> callback) {
         if (!isUuid(channelId) || !validSession(session)) {
             fail(callback, "شناسه کانال نامعتبر است.", 400);
             return;
         }
-        String resource = "chat_members?select=user_id,role,joined_at,profiles(display_name,username,avatar_url)"
+        String membershipQuery = "chat_members?select=user_id,role,joined_at"
                 + "&chat_id=eq." + channelId + "&order=joined_at.asc";
-        VlaSupabaseClient.requestRest(resource, "GET", null, session, result -> {
-            if (result.success) parseArray(result.data, callback, result.statusCode);
-            else fail(callback, result.error, result.statusCode);
+        VlaSupabaseClient.requestRest(membershipQuery, "GET", null, session, members -> {
+            if (!members.success) {
+                fail(callback, members.error, members.statusCode);
+                return;
+            }
+            try {
+                JSONArray rows = new JSONArray(members.data);
+                if (rows.length() == 0) {
+                    ok(callback, rows, members.statusCode);
+                    return;
+                }
+                StringBuilder ids = new StringBuilder();
+                for (int i = 0; i < rows.length(); i++) {
+                    String id = rows.getJSONObject(i).optString("user_id", "");
+                    if (id.isEmpty()) continue;
+                    if (ids.length() > 0) ids.append(',');
+                    ids.append(id);
+                }
+                if (ids.length() == 0) {
+                    ok(callback, rows, members.statusCode);
+                    return;
+                }
+                String profileQuery = "profiles?select=id,display_name,username,avatar_url"
+                        + "&id=in.(" + ids + ")";
+                VlaSupabaseClient.requestRest(profileQuery, "GET", null, session, profiles -> {
+                    if (!profiles.success) {
+                        fail(callback, profiles.error, profiles.statusCode);
+                        return;
+                    }
+                    try {
+                        JSONArray profileRows = new JSONArray(profiles.data);
+                        java.util.HashMap<String, JSONObject> byId = new java.util.HashMap<>();
+                        for (int i = 0; i < profileRows.length(); i++) {
+                            JSONObject profile = profileRows.optJSONObject(i);
+                            if (profile != null) byId.put(profile.optString("id", ""), profile);
+                        }
+                        for (int i = 0; i < rows.length(); i++) {
+                            JSONObject member = rows.optJSONObject(i);
+                            if (member == null) continue;
+                            JSONObject profile = byId.get(member.optString("user_id", ""));
+                            member.put("profiles", profile == null ? JSONObject.NULL : profile);
+                        }
+                        ok(callback, rows, profiles.statusCode);
+                    } catch (Exception e) {
+                        fail(callback, "پروفایل اعضای کانال قابل خواندن نیست.", 500);
+                    }
+                });
+            } catch (Exception e) {
+                fail(callback, "فهرست اعضای کانال نامعتبر است.", 500);
+            }
         });
     }
 
