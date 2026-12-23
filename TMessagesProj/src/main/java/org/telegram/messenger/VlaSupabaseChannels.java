@@ -188,6 +188,92 @@ public final class VlaSupabaseChannels {
         }
     }
 
+    /** Search public profile fields only; phone numbers are never returned. */
+    public static void searchProfiles(String searchText, int limit,
+            VlaSupabaseClient.Session session, Callback<JSONArray> callback) {
+        if (!validSession(session)) {
+            fail(callback, "برای جست‌وجوی کاربران وارد حساب شو.", 401);
+            return;
+        }
+        String term = searchText == null ? "" : searchText.trim();
+        if (term.isEmpty()) {
+            ok(callback, new JSONArray(), 200);
+            return;
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 40));
+        String encoded = encode(term);
+        String resource = "profiles?select=id,username,display_name,bio,avatar_url"
+                + "&or=(display_name.ilike.*" + encoded + "*,username.ilike.*" + encoded + "*)"
+                + "&id=neq." + encode(session.userId)
+                + "&order=display_name.asc&limit=" + safeLimit;
+        VlaSupabaseClient.requestRest(resource, "GET", null, session, result -> {
+            if (result.success) parseArray(result.data, callback, result.statusCode);
+            else fail(callback, result.error, result.statusCode);
+        });
+    }
+
+    /** Add a Supabase profile to a channel; server-side admin RLS is authoritative. */
+    public static void addChannelMember(String channelId, String userId,
+            VlaSupabaseClient.Session session, Callback<Boolean> callback) {
+        if (!isUuid(channelId) || !isUuid(userId) || !validSession(session)) {
+            fail(callback, "شناسه کانال یا کاربر نامعتبر است.", 400);
+            return;
+        }
+        try {
+            JSONObject row = new JSONObject();
+            row.put("chat_id", channelId);
+            row.put("user_id", userId);
+            row.put("role", "member");
+            VlaSupabaseClient.requestRest("chat_members?on_conflict=chat_id,user_id",
+                    "POST", row, session, result -> {
+                        if (result.success) ok(callback, Boolean.TRUE, result.statusCode);
+                        else fail(callback, result.error, result.statusCode);
+                    });
+        } catch (Exception e) {
+            fail(callback, "آماده‌سازی عضویت ناموفق بود.", 0);
+        }
+    }
+
+    /** Update channel metadata; chats RLS permits channel admins only. */
+    public static void updateChannel(String channelId, String title, String description,
+            String visibility, VlaSupabaseClient.Session session, Callback<Boolean> callback) {
+        if (!isUuid(channelId) || !validSession(session)
+                || title == null || title.trim().isEmpty() || title.trim().length() > 100
+                || description != null && description.length() > 500
+                || !("public".equals(visibility) || "private".equals(visibility))) {
+            fail(callback, "اطلاعات کانال نامعتبر است.", 400);
+            return;
+        }
+        try {
+            JSONObject patch = new JSONObject();
+            patch.put("title", title.trim());
+            patch.put("description", description == null ? "" : description.trim());
+            patch.put("visibility", visibility);
+            VlaSupabaseClient.requestRest("chats?id=eq." + channelId + "&chat_type=eq.channel",
+                    "PATCH", patch, session, result -> {
+                        if (result.success) ok(callback, Boolean.TRUE, result.statusCode);
+                        else fail(callback, result.error, result.statusCode);
+                    });
+        } catch (Exception e) {
+            fail(callback, "آماده‌سازی ویرایش کانال ناموفق بود.", 0);
+        }
+    }
+
+    /** Load channel members and their public profile fields. */
+    public static void loadChannelMembers(String channelId,
+            VlaSupabaseClient.Session session, Callback<JSONArray> callback) {
+        if (!isUuid(channelId) || !validSession(session)) {
+            fail(callback, "شناسه کانال نامعتبر است.", 400);
+            return;
+        }
+        String resource = "chat_members?select=user_id,role,joined_at,profiles(display_name,username,avatar_url)"
+                + "&chat_id=eq." + channelId + "&order=joined_at.asc";
+        VlaSupabaseClient.requestRest(resource, "GET", null, session, result -> {
+            if (result.success) parseArray(result.data, callback, result.statusCode);
+            else fail(callback, result.error, result.statusCode);
+        });
+    }
+
     /** Read posts for a channel using the same Supabase message store. */
     public static void loadChannelPosts(String channelId, int limit,
             VlaSupabaseClient.Session session, VlaSupabaseMessaging.Callback<JSONArray> callback) {
