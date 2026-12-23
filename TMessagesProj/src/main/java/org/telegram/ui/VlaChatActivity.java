@@ -37,6 +37,7 @@ import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AccountInstance;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.VlaSupabaseChatIdMapper;
@@ -868,8 +869,13 @@ public final class VlaChatActivity extends Activity {
                 toast("گروه متناظر در حساب تلگرام پیدا نشد.");
                 return;
             }
-            VoIPHelper.startCall(chat, null, null,
-                    MessagesController.getInstance(account).getGroupCall(chat.id, false) == null,
+            ChatObject.Call existingCall =
+                    MessagesController.getInstance(account).getGroupCall(chat.id, false);
+            if (existingCall != null && existingCall.isScheduled()) {
+                toast("این گروه یک گفتگوی صوتی زمان‌بندی‌شده دارد؛ از صفحهٔ اصلی تلگرام وارد آن شو.");
+                return;
+            }
+            VoIPHelper.startCall(chat, null, null, existingCall == null,
                     this, null, AccountInstance.getInstance(account));
         });
     }
