@@ -1047,6 +1047,7 @@ public final class VlaChatActivity extends Activity {
                 actions.add(isChannel ? "دیدن اعضای کانال" : "دیدن اعضای گروه");
                 if (manager) actions.add(isChannel ? "افزودن عضو به کانال" : "افزودن عضو به گروه");
                 if (manager) actions.add(isChannel ? "ویرایش کانال" : "ویرایش گروه");
+                if (!owner) actions.add(isChannel ? "خروج از کانال" : "خروج از گروه");
                 String[] labels = actions.toArray(new String[0]);
                 new AlertDialog.Builder(this).setTitle(channel.optString("title", fallbackTitle))
                         .setItems(labels, (dialog, which) -> {
@@ -1066,6 +1067,20 @@ public final class VlaChatActivity extends Activity {
                             } else if (selected.startsWith("ویرایش")) {
                                 if (isChannel) showEditChannel(channelId, channel);
                                 else showEditGroup(channelId, channel);
+                            } else if (selected.startsWith("خروج از")) {
+                                new AlertDialog.Builder(this)
+                                        .setTitle(isChannel ? "خروج از کانال" : "خروج از گروه")
+                                        .setMessage("بعد از خروج، پیام‌های این گفتگو دیگر برایت قابل مشاهده نیست.")
+                                        .setNegativeButton("لغو", null)
+                                        .setPositiveButton("خروج", (d, w) ->
+                                                VlaSupabaseChannels.leaveChat(channelId, session, left -> {
+                                                    if (left.success) {
+                                                        toast("از گفتگو خارج شدی");
+                                                        showChats();
+                                                    } else {
+                                                        toast("خروج ناموفق بود: " + safe(left.error));
+                                                    }
+                                                })).show();
                             }
                         }).setNegativeButton("بستن", null).show();
             });
@@ -1090,7 +1105,7 @@ public final class VlaChatActivity extends Activity {
                 labels[i] = name + ("owner".equals(role) ? " · مالک" :
                         "admin".equals(role) ? " · مدیر" : "");
             }
-            new AlertDialog.Builder(this).setTitle("اعضای کانال (" + rows.length() + ")")
+            new AlertDialog.Builder(this).setTitle("اعضای گفتگو (" + rows.length() + ")")
                     .setItems(labels, null).setPositiveButton("باشه", null).show();
         });
     }
@@ -1435,9 +1450,23 @@ public final class VlaChatActivity extends Activity {
             String type = mime.startsWith("image/") ? "image"
                     : mime.startsWith("video/") ? "video"
                     : mime.startsWith("audio/") ? "audio" : "file";
-            String name = uri.getLastPathSegment();
+            String name = null;
+            Cursor nameCursor = null;
+            try {
+                nameCursor = getContentResolver().query(uri,
+                        new String[]{android.provider.OpenableColumns.DISPLAY_NAME},
+                        null, null, null);
+                if (nameCursor != null && nameCursor.moveToFirst()) {
+                    int nameIndex = nameCursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    if (nameIndex >= 0) name = nameCursor.getString(nameIndex);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (nameCursor != null) nameCursor.close();
+            }
+            if (name == null || name.trim().isEmpty()) name = uri.getLastPathSegment();
             VlaChatRepository.sendAttachment(session, currentChatId, output.toByteArray(),
-                    name == null ? "attachment" : name, mime, type, result -> {
+                    name == null || name.trim().isEmpty() ? "attachment" : name, mime, type, result -> {
                         if (result.success) {
                             toast("فایل در سوپابیس ارسال شد");
                             if (currentMessagesView != null) loadMessages(currentMessagesView);
