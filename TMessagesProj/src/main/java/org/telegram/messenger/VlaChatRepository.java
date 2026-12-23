@@ -243,6 +243,24 @@ public final class VlaChatRepository {
     }
 
 
+    // Match locally-read phone numbers against users who explicitly enabled phone discovery.
+    public static void matchPhoneContacts(VlaSupabaseClient.Session s, JSONArray phoneNumbers,
+            Callback<JSONArray> cb) {
+        if (!validSession(s, cb)) return;
+        if (phoneNumbers == null || phoneNumbers.length() == 0 || phoneNumbers.length() > 300) {
+            cb.onComplete(VlaSupabaseClient.Result.fail("Contact list must contain 1 to 300 numbers.", 400));
+            return;
+        }
+        try {
+            JSONObject body = new JSONObject();
+            body.put("p_phone_numbers", phoneNumbers);
+            VlaSupabaseClient.requestRest("rpc/match_vlachati_phone_contacts", "POST", body, s,
+                    result -> cb.onComplete(parseArray(result)));
+        } catch (Exception e) {
+            cb.onComplete(VlaSupabaseClient.Result.fail("Could not prepare phone contact lookup.", 0));
+        }
+    }
+
     // Contacts
     public static void loadContacts(VlaSupabaseClient.Session s, Callback<JSONArray> cb) {
         if (!validSession(s, cb)) return;
