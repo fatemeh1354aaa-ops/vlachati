@@ -97,6 +97,45 @@ public final class VlaSupabaseChatIdMapper {
         }
     }
 
+
+    /** Resolve a Supabase chat UUID to its linked Telegram dialog id. */
+    public static void resolveLegacyDialogId(String supabaseChatUuid,
+            VlaSupabaseClient.Session session, Callback<Long> callback) {
+        if (!validSession(session)) {
+            fail(callback, "A signed-in Supabase session is required.", 401);
+            return;
+        }
+        if (!isUuid(supabaseChatUuid)) {
+            fail(callback, "A valid Supabase chat UUID is required.", 400);
+            return;
+        }
+        String resource = "telegram_chat_map?select=legacy_dialog_id"
+                + "&user_id=eq." + android.net.Uri.encode(session.userId)
+                + "&chat_id=eq." + android.net.Uri.encode(supabaseChatUuid)
+                + "&limit=1";
+        VlaSupabaseClient.requestRest(resource, "GET", null, session, result -> {
+            if (!result.success) {
+                fail(callback, result.error, result.statusCode);
+                return;
+            }
+            try {
+                JSONArray rows = new JSONArray(result.data);
+                if (rows.length() == 0) {
+                    fail(callback, "این گفتگو هنوز به گفتگوی تلگرام متصل نشده است.", 404);
+                    return;
+                }
+                long dialogId = Long.parseLong(rows.getJSONObject(0).optString("legacy_dialog_id", ""));
+                if (dialogId == 0L) {
+                    fail(callback, "شناسهٔ گفتگوی تلگرام معتبر نیست.", 500);
+                    return;
+                }
+                ok(callback, dialogId, result.statusCode);
+            } catch (Exception e) {
+                fail(callback, "شناسهٔ گفتگوی تلگرام نامعتبر است.", 500);
+            }
+        });
+    }
+
     private static boolean isUuid(String value) {
         return value != null && value.matches("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$");
     }
