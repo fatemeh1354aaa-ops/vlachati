@@ -7,6 +7,8 @@ import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -42,6 +44,19 @@ public final class VlaChatActivity extends Activity {
     private String currentChatId;
     private String currentChatTitle;
     private LinearLayout currentMessagesView;
+    private ScrollView currentMessagesScroll;
+    private String lastRenderedChatId;
+    private String lastRenderedMessagesSignature;
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private final Runnable messageSyncTask = new Runnable() {
+        @Override
+        public void run() {
+            if (session == null || currentChatId == null || currentMessagesView == null
+                    || isFinishing()) return;
+            loadMessages(currentMessagesView);
+            syncHandler.postDelayed(this, 4000);
+        }
+    };
     private static final int PICK_ATTACHMENT = 7301;
 
     @Override
@@ -144,6 +159,11 @@ public final class VlaChatActivity extends Activity {
     }
 
     private void showChats() {
+        stopMessageSync();
+        currentMessagesView = null;
+        currentMessagesScroll = null;
+        lastRenderedChatId = null;
+        lastRenderedMessagesSignature = null;
         currentChatId = null;
         buildBase();
         LinearLayout header = addHeader("VlaChati");
@@ -230,7 +250,10 @@ public final class VlaChatActivity extends Activity {
 
     private void openChat(String chatId, String title) {
         if (chatId == null || chatId.isEmpty()) return;
+        stopMessageSync();
         currentChatId = chatId;
+        lastRenderedChatId = null;
+        lastRenderedMessagesSignature = null;
         currentChatTitle = title;
         buildBase();
         LinearLayout header = addHeader(title);
@@ -245,7 +268,9 @@ public final class VlaChatActivity extends Activity {
         scroll.addView(messages);
         content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         currentMessagesView = messages;
+        currentMessagesScroll = scroll;
         loadMessages(messages);
+        startMessageSync();
 
         LinearLayout composer = new LinearLayout(this);
         composer.setGravity(Gravity.CENTER_VERTICAL);
@@ -275,36 +300,72 @@ public final class VlaChatActivity extends Activity {
     }
 
     private void loadMessages(LinearLayout target) {
-        VlaChatRepository.loadMessages(session, currentChatId, 100, result -> {
-            target.removeAllViews();
+        final String requestedChatId = currentChatId;
+        if (requestedChatId == null || session == null) return;
+        VlaChatRepository.loadMessages(session, requestedChatId, 100, result -> {
+            if (isFinishing() || !requestedChatId.equals(currentChatId)
+                    || target != currentMessagesView) return;
             if (!result.success) {
-                target.addView(text("دریافت پیام‌ها ناموفق بود: " + safe(result.error),
-                        14, DARK, false));
+                if (lastRenderedMessagesSignature == null) {
+                    target.removeAllViews();
+                    target.addView(text("دریافت پیام‌ها ناموفق بود: " + safe(result.error),
+                            14, DARK, false));
+                }
                 return;
             }
             JSONArray rows = result.data;
+            StringBuilder signature = new StringBuilder();
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                signature.append(row.optString("id", "")).append('|')
+                        .append(row.optString("body", "")).append('|')
+                        .append(row.optString("edited_at", "")).append('|')
+                        .append(row.optString("deleted_for_everyone_at", "")).append(';');
+            }
+            String nextSignature = signature.toString();
+            if (requestedChatId.equals(lastRenderedChatId)
+                    && nextSignature.equals(lastRenderedMessagesSignature)) return;
+
+            target.removeAllViews();
             if (rows.length() == 0) {
                 target.addView(text("هنوز پیامی در این گفتگو نیست.", 14, DARK, false));
-                return;
+            } else {
+                for (int i = rows.length() - 1; i >= 0; i--) {
+                    JSONObject message = rows.optJSONObject(i);
+                    if (message == null) continue;
+                    boolean mine = session.userId.equals(message.optString("sender_id", ""));
+                    String body = message.optString("body", "");
+                    if (!message.isNull("deleted_for_everyone_at")) body = "این پیام حذف شده است";
+                    TextView bubble = text((mine ? "شما\\n" : "کاربر\\n") + body,
+                            15, mine ? Color.WHITE : DARK, false);
+                    bubble.setPadding(14, 10, 14, 10);
+                    bubble.setBackgroundColor(mine ? PURPLE : Color.WHITE);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.gravity = mine ? Gravity.RIGHT : Gravity.LEFT;
+                    lp.setMargins(4, 5, 4, 5);
+                    target.addView(bubble, lp);
+                }
             }
-            for (int i = rows.length() - 1; i >= 0; i--) {
-                JSONObject message = rows.optJSONObject(i);
-                if (message == null) continue;
-                boolean mine = session.userId.equals(message.optString("sender_id", ""));
-                String body = message.optString("body", "");
-                TextView bubble = text((mine ? "شما\n" : "کاربر\n") + body,
-                        15, mine ? Color.WHITE : DARK, false);
-                bubble.setPadding(14, 10, 14, 10);
-                bubble.setBackgroundColor(mine ? PURPLE : Color.WHITE);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.gravity = mine ? Gravity.RIGHT : Gravity.LEFT;
-                lp.setMargins(4, 5, 4, 5);
-                target.addView(bubble, lp);
+            lastRenderedChatId = requestedChatId;
+            lastRenderedMessagesSignature = nextSignature;
+            if (currentMessagesScroll != null) {
+                currentMessagesScroll.post(() -> currentMessagesScroll.fullScroll(View.FOCUS_DOWN));
             }
         });
     }
 
+    private void startMessageSync() {
+        stopMessageSync();
+        if (session != null && currentChatId != null) {
+            syncHandler.postDelayed(messageSyncTask, 4000);
+        }
+    }
+
+    private void stopMessageSync() {
+        syncHandler.removeCallbacks(messageSyncTask);
+    }
 
     private void showNotifications() {
         VlaChatRepository.loadNotifications(session, 50, result -> {
@@ -384,13 +445,23 @@ public final class VlaChatActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (session != null) VlaChatRepository.setPresence(session, true, ignored -> { });
+        if (session != null) {
+            VlaChatRepository.setPresence(session, true, ignored -> { });
+            if (currentChatId != null && currentMessagesView != null) startMessageSync();
+        }
     }
 
     @Override
     protected void onStop() {
+        stopMessageSync();
         if (session != null) VlaChatRepository.setPresence(session, false, ignored -> { });
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopMessageSync();
+        super.onDestroy();
     }
 
     private void buildBase() {
