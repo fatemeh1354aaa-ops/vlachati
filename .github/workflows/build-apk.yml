@@ -1,3 +1,4 @@
+# CI workflow for generating an installable debug APK.
 name: Build VlaChati APK
 
 on:
