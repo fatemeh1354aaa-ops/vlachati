@@ -261,6 +261,15 @@ public final class VlaChatRepository {
         }
     }
 
+    public static void setPhoneDiscoverability(VlaSupabaseClient.Session s, boolean enabled, Callback<String> cb) {
+        if (!validSession(s, cb)) return;
+        JSONObject update = json("phone_public", enabled,
+                "phone_visibility", enabled ? "contacts" : "private",
+                "phone_public_consented_at", enabled ? java.time.Instant.now().toString() : JSONObject.NULL);
+        String resource = "private_profiles?user_id=eq." + Uri.encode(s.userId);
+        VlaSupabaseClient.requestRest(resource, "PATCH", update, s, cb::onComplete);
+    }
+
     // Contacts
     public static void loadContacts(VlaSupabaseClient.Session s, Callback<JSONArray> cb) {
         if (!validSession(s, cb)) return;
