@@ -1713,6 +1713,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public boolean retrySendMessage(MessageObject messageObject, boolean unsent, long payStars) {
+        if (isSupabaseOnlyMessagingEnabled()) {
+            showSupabaseMessagingNotice();
+            return false;
+        }
         if (messageObject.getId() >= 0) {
             if (messageObject.isEditing()) {
                 editMessage(messageObject, null, null, null, null, null, null, true, messageObject.hasMediaSpoilers(), messageObject);
@@ -1788,6 +1792,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void processForwardFromMyName(MessageObject messageObject, long did, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams) {
+        if (isSupabaseOnlyMessagingEnabled()) {
+            showSupabaseMessagingNotice();
+            return;
+        }
         if (messageObject == null) {
             return;
         }
@@ -2244,6 +2252,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         long monoForumPeerId,
         MessageSuggestionParams suggestionParams
     ) {
+        if (isSupabaseOnlyMessagingEnabled()) {
+            showSupabaseMessagingNotice();
+            return 0;
+        }
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
@@ -3056,6 +3068,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void editMessage(MessageObject messageObject, TLRPC.TL_inputPollAnswer pollToAddOptionMessageObject, TLRPC.TL_photo photo, VideoEditedInfo videoEditedInfo, TLRPC.TL_document document, String path, TLRPC.PhotoSize cover, HashMap<String, String> params, boolean retry, boolean hasMediaSpoilers, Object parentObject) {
+        if (isSupabaseOnlyMessagingEnabled()) {
+            showSupabaseMessagingNotice();
+            return;
+        }
         if (messageObject == null) {
             return;
         }
@@ -3589,6 +3605,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public int editMessage(MessageObject messageObject, String message, boolean searchLinks, final BaseFragment fragment, ArrayList<TLRPC.MessageEntity> entities, int scheduleDate, int scheduleRepeatPeriod) {
+        if (isSupabaseOnlyMessagingEnabled()) {
+            showSupabaseMessagingNotice();
+            return 0;
+        }
         if (fragment == null || fragment.getParentActivity() == null) {
             return 0;
         }
@@ -3637,6 +3657,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public int editRichMessage(MessageObject messageObject, TL_iv.RichMessage rich, ArrayList<TLRPC.InputUser> users, final BaseFragment fragment, boolean onlyCheckbox) {
+        if (isSupabaseOnlyMessagingEnabled()) {
+            showSupabaseMessagingNotice();
+            return 0;
+        }
         if (messageObject == null || rich == null || messageObject.messageOwner == null) {
             return 0;
         }
@@ -4385,6 +4409,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void sendGame(TLRPC.InputPeer peer, TLRPC.TL_inputMediaGame game, long random_id, final long taskId) {
+        if (isSupabaseOnlyMessagingEnabled()) {
+            showSupabaseMessagingNotice();
+            return;
+        }
         if (peer == null || game == null) {
             return;
         }
@@ -4442,16 +4470,19 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         return true;
     }
 
+    private void showSupabaseMessagingNotice() {
+        AndroidUtilities.runOnUIThread(() -> Toast.makeText(
+                ApplicationLoader.applicationContext,
+                "ارسال پیام و رسانه از مسیر قدیمی غیرفعال است؛ از گفتگوی سوپابیس استفاده کنید.",
+                Toast.LENGTH_LONG
+        ).show());
+    }
+
     public void sendMessage(SendMessageParams sendMessageParams) {
         if (isSupabaseOnlyMessagingEnabled()) {
-            // VlaChati migration: legacy Telegram message/media transport is disabled.
-            // The active VlaChatActivity sends text and attachments through Supabase.
-            // Keep MTProto available for call signaling and other non-chat services.
-            AndroidUtilities.runOnUIThread(() -> Toast.makeText(
-                    ApplicationLoader.applicationContext,
-                    "ارسال پیام و رسانه از مسیر قدیمی غیرفعال است؛ از گفتگوی سوپابیس استفاده کنید.",
-                    Toast.LENGTH_LONG
-            ).show());
+            // Supabase is the only supported transport for chat messages and attachments.
+            // MTProto remains available for VoIP and unrelated Telegram services.
+            showSupabaseMessagingNotice();
             return;
         }
         final SendMessageChatArguments sendMessageChatArguments = sendMessageParams.sendMessageChatArguments != null ?
