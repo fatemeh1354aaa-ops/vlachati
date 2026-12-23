@@ -36,6 +36,12 @@ import java.util.Locale;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.telegram.messenger.AccountInstance;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.VlaSupabaseChatIdMapper;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.messenger.VlaChatRepository;
 import org.telegram.messenger.VlaSupabaseClient;
 import org.telegram.messenger.VlaSupabaseChannels;
@@ -728,6 +734,18 @@ public final class VlaChatActivity extends Activity {
         header.addView(chatInfo, wrapParams());
         chatInfo.setVisibility(View.GONE);
         chatInfo.setOnClickListener(v -> showChannelActions(chatId, title));
+        Button directAudio = button("تماس صوتی");
+        header.addView(directAudio, wrapParams());
+        directAudio.setVisibility(View.GONE);
+        directAudio.setOnClickListener(v -> startMtprotoDirectCall(chatId, false));
+        Button directVideo = button("تماس تصویری");
+        header.addView(directVideo, wrapParams());
+        directVideo.setVisibility(View.GONE);
+        directVideo.setOnClickListener(v -> startMtprotoDirectCall(chatId, true));
+        Button groupVoice = button("گفتگوی صوتی گروهی");
+        header.addView(groupVoice, wrapParams());
+        groupVoice.setVisibility(View.GONE);
+        groupVoice.setOnClickListener(v -> startMtprotoGroupCall(chatId));
         ScrollView scroll = new ScrollView(this);
         LinearLayout messages = new LinearLayout(this);
         messages.setOrientation(LinearLayout.VERTICAL);
@@ -755,6 +773,9 @@ public final class VlaChatActivity extends Activity {
             JSONObject chat = details.data;
             String type = chat.optString("chat_type", "direct");
             currentIsChannel = "channel".equals(type);
+            directAudio.setVisibility("direct".equals(type) ? View.VISIBLE : View.GONE);
+            directVideo.setVisibility("direct".equals(type) ? View.VISIBLE : View.GONE);
+            groupVoice.setVisibility("group".equals(type) ? View.VISIBLE : View.GONE);
             String memberQuery = "chat_members?select=role&chat_id=eq." + Uri.encode(chatId)
                     + "&user_id=eq." + Uri.encode(session.userId) + "&limit=1";
             VlaSupabaseClient.requestRest(memberQuery, "GET", null, session, membership -> {
@@ -785,6 +806,71 @@ public final class VlaChatActivity extends Activity {
                     toast("ارسال پیام ناموفق بود: " + safe(result.error));
                 }
             });
+        });
+    }
+
+
+    private int getCallAccount() {
+        return UserConfig.selectedAccount;
+    }
+
+    private boolean hasMtprotoAccount() {
+        int account = getCallAccount();
+        return UserConfig.getInstance(account).isClientActivated();
+    }
+
+    private void startMtprotoDirectCall(String supabaseChatId, boolean video) {
+        if (!hasMtprotoAccount()) {
+            toast("برای تماس تلگرامی، ابتدا حساب تلگرام را در برنامه فعال کن.");
+            return;
+        }
+        VlaSupabaseChatIdMapper.resolveLegacyDialogId(supabaseChatId, session, mapping -> {
+            if (!mapping.success) {
+                toast(safe(mapping.error));
+                return;
+            }
+            long dialogId = mapping.data;
+            if (dialogId <= 0) {
+                toast("پیوند این گفتگوی دونفره با مخاطب تلگرام معتبر نیست.");
+                return;
+            }
+            int account = getCallAccount();
+            TLRPC.User user = MessagesController.getInstance(account).getUser(dialogId);
+            if (user == null) {
+                toast("مخاطب متناظر در حساب تلگرام پیدا نشد.");
+                return;
+            }
+            TLRPC.UserFull userFull = MessagesController.getInstance(account).getUserFull(user.id);
+            VoIPHelper.startCall(user, video,
+                    userFull != null && userFull.video_calls_available,
+                    this, userFull, AccountInstance.getInstance(account));
+        });
+    }
+
+    private void startMtprotoGroupCall(String supabaseChatId) {
+        if (!hasMtprotoAccount()) {
+            toast("برای گفتگوی صوتی گروهی، ابتدا حساب تلگرام را در برنامه فعال کن.");
+            return;
+        }
+        VlaSupabaseChatIdMapper.resolveLegacyDialogId(supabaseChatId, session, mapping -> {
+            if (!mapping.success) {
+                toast(safe(mapping.error));
+                return;
+            }
+            long dialogId = mapping.data;
+            if (dialogId >= 0 || dialogId == Long.MIN_VALUE) {
+                toast("پیوند این گروه با گروه تلگرام معتبر نیست.");
+                return;
+            }
+            int account = getCallAccount();
+            TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+            if (chat == null) {
+                toast("گروه متناظر در حساب تلگرام پیدا نشد.");
+                return;
+            }
+            VoIPHelper.startCall(chat, null, null,
+                    MessagesController.getInstance(account).getGroupCall(chat.id, false) == null,
+                    this, null, AccountInstance.getInstance(account));
         });
     }
 
