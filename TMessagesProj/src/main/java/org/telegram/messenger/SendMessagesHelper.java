@@ -4499,6 +4499,21 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (peer == 0) {
             return;
         }
+
+        // Stage-1 Supabase integration: mirror ordinary outgoing text for
+        // dialogs that already have a per-user Supabase UUID mapping.
+        // Keep Telegram's existing send pipeline active during migration.
+        if (!DialogObject.isEncryptedDialog(peer)
+                && message != null && !message.trim().isEmpty()
+                && caption == null
+                && photo == null && document == null && game == null
+                && poll == null && todo == null && invoice == null
+                && location == null && richMessage == null
+                && replyToMsg == null && retryMessageObject == null
+                && scheduleDate == 0) {
+            VlaSupabaseMessaging.mirrorOutgoingText(peer, message);
+        }
+
         if (richMessage != null && DialogObject.isEncryptedDialog(peer)) {
             return;
         }
