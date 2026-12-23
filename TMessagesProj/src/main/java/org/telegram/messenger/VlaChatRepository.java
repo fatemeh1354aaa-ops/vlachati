@@ -86,7 +86,25 @@ public final class VlaChatRepository {
             body.put("sender_id", session.userId);
             body.put("body", text);
             body.put("message_type", "text");
-            VlaSupabaseClient.requestRest("messages", "POST", body, session, callback::onComplete);
+            VlaSupabaseClient.requestRest("messages?select=id", "POST", body, session, result -> {
+                if (!result.success) {
+                    callback.onComplete(VlaSupabaseClient.Result.fail(result.error, result.statusCode));
+                    return;
+                }
+                try {
+                    JSONArray rows = new JSONArray(result.data == null ? "[]" : result.data);
+                    if (rows.length() == 0 || rows.getJSONObject(0).optString("id", "").isEmpty()) {
+                        callback.onComplete(VlaSupabaseClient.Result.fail(
+                                "Supabase did not confirm that the message was saved.", result.statusCode));
+                    } else {
+                        callback.onComplete(VlaSupabaseClient.Result.ok(
+                                rows.getJSONObject(0).optString("id"), result.statusCode));
+                    }
+                } catch (Exception parseError) {
+                    callback.onComplete(VlaSupabaseClient.Result.fail(
+                            "Supabase returned an invalid message response.", result.statusCode));
+                }
+            });
         } catch (Exception e) {
             callback.onComplete(VlaSupabaseClient.Result.fail(
                     e.getMessage() == null ? "Could not prepare message." : e.getMessage(), 0));
@@ -452,8 +470,18 @@ public final class VlaChatRepository {
                             "file_name", safeName, "file_size", bytes.length);
                     VlaSupabaseClient.requestRest("message_attachments?select=id", "POST",
                             attachment, s, saved -> {
-                                if (saved.success) cb.onComplete(VlaSupabaseClient.Result.ok(messageId, saved.statusCode));
-                                else cb.onComplete(VlaSupabaseClient.Result.fail(saved.error, saved.statusCode));
+                                if (saved.success) {
+                                    cb.onComplete(VlaSupabaseClient.Result.ok(messageId, saved.statusCode));
+                                } else {
+                                    // Keep the database and Storage in sync if metadata could not be saved.
+                                    VlaSupabaseClient.deleteStorageObject("chat-media", objectPath, s, deleted -> {
+                                        VlaSupabaseClient.requestRest("messages?id=eq." + Uri.encode(messageId),
+                                                "DELETE", null, s, ignored -> {
+                                                    cb.onComplete(VlaSupabaseClient.Result.fail(
+                                                            saved.error, saved.statusCode));
+                                                });
+                                    });
+                                }
                             });
                 });
             } catch (Exception e) {
