@@ -4438,16 +4438,22 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         });
     }
 
+    private boolean isSupabaseOnlyMessagingEnabled() {
+        return true;
+    }
+
     public void sendMessage(SendMessageParams sendMessageParams) {
-        // VlaChati migration: legacy Telegram message/media transport is disabled.
-        // The active VlaChatActivity sends text and attachments through Supabase.
-        // Keep MTProto available for call signaling and other non-chat services.
-        AndroidUtilities.runOnUIThread(() -> Toast.makeText(
-                ApplicationLoader.applicationContext,
-                "ارسال پیام و رسانه از مسیر قدیمی غیرفعال است؛ از گفتگوی سوپابیس استفاده کنید.",
-                Toast.LENGTH_LONG
-        ).show());
-        return;
+        if (isSupabaseOnlyMessagingEnabled()) {
+            // VlaChati migration: legacy Telegram message/media transport is disabled.
+            // The active VlaChatActivity sends text and attachments through Supabase.
+            // Keep MTProto available for call signaling and other non-chat services.
+            AndroidUtilities.runOnUIThread(() -> Toast.makeText(
+                    ApplicationLoader.applicationContext,
+                    "ارسال پیام و رسانه از مسیر قدیمی غیرفعال است؛ از گفتگوی سوپابیس استفاده کنید.",
+                    Toast.LENGTH_LONG
+            ).show());
+            return;
+        }
         final SendMessageChatArguments sendMessageChatArguments = sendMessageParams.sendMessageChatArguments != null ?
                 sendMessageParams.sendMessageChatArguments : SendMessageChatArguments.EMPTY;
         String message = sendMessageParams.message;
