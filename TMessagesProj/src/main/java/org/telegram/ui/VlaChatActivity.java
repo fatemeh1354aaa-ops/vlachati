@@ -594,7 +594,7 @@ public final class VlaChatActivity extends Activity {
                         Button user = button(name + (username.isEmpty() ? "" : "  ·  @" + username));
                         user.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
                         results.addView(user, marginParams());
-                        user.setOnClickListener(v -> new AlertDialog.Builder(this)
+                        user.setOnClickListener(v -> new AlertDialog.Builder(VlaChatActivity.this)
                                 .setTitle(displayName)
                                 .setMessage("این کاربر به مخاطبینت اضافه شود؟")
                                 .setNegativeButton("لغو", null)
