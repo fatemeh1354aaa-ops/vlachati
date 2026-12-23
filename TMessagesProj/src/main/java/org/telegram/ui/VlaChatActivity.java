@@ -74,6 +74,7 @@ public final class VlaChatActivity extends Activity {
     };
     private static final int PICK_ATTACHMENT = 7301;
     private static final int REQUEST_PHONE_CONTACTS = 7302;
+    private boolean phoneContactsPermissionRequestedThisRun;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -113,8 +114,10 @@ public final class VlaChatActivity extends Activity {
         VlaChatRepository.loadMyProfile(session, profile -> {
             if (profile.success) {
                 showChats();
+                requestPhoneContactsPermissionOnStartup();
             } else if (profile.statusCode == 404) {
                 showOnboarding();
+                requestPhoneContactsPermissionOnStartup();
             } else {
                 showMessage("خطا در دریافت پروفایل: " + safe(profile.error));
             }
@@ -332,9 +335,6 @@ public final class VlaChatActivity extends Activity {
         Button searchUsers = button("جست‌وجوی کاربر");
         header.addView(searchUsers, wrapParams());
         searchUsers.setOnClickListener(v -> showContactSearch());
-        Button phoneContacts = button("پیدا کردن دوستان از مخاطبین گوشی");
-        content.addView(phoneContacts, marginParams());
-        phoneContacts.setOnClickListener(v -> requestPhoneContactsAccess());
         Button phonePrivacy = button("تنظیم پیدا شدن با شماره تلفن");
         content.addView(phonePrivacy, marginParams());
         phonePrivacy.setOnClickListener(v -> new AlertDialog.Builder(this)
@@ -354,22 +354,20 @@ public final class VlaChatActivity extends Activity {
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         content.addView(listContainer, new LinearLayout.LayoutParams(-1, 0, 1));
-        loadSupabaseContacts();
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+            showPhoneContacts();
+        } else {
+            loadSupabaseContacts();
+        }
     }
 
-    private void requestPhoneContactsAccess() {
-        if (android.os.Build.VERSION.SDK_INT < 23
-                || checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-            showPhoneContacts();
-            return;
+    private void requestPhoneContactsPermissionOnStartup() {
+        if (phoneContactsPermissionRequestedThisRun || android.os.Build.VERSION.SDK_INT < 23) return;
+        phoneContactsPermissionRequestedThisRun = true;
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQUEST_PHONE_CONTACTS);
         }
-        new AlertDialog.Builder(this)
-                .setTitle("دسترسی به مخاطبین")
-                .setMessage("برای پیدا کردن دوستانی که در VlaChati حساب دارند، شماره‌ها فقط برای تطبیق ارسال می‌شوند و در پایگاه داده ذخیره نمی‌شوند؛ نام‌ها و کل دفترچه تلفن ارسال نمی‌شود.")
-                .setNegativeButton("فعلاً نه", null)
-                .setPositiveButton("اجازه دسترسی", (d, w) ->
-                        requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQUEST_PHONE_CONTACTS))
-                .show();
     }
 
     @Override
@@ -377,9 +375,7 @@ public final class VlaChatActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_PHONE_CONTACTS) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                showPhoneContacts();
-            } else {
-                toast("بدون اجازهٔ مخاطبین نمی‌تونم دوستان گوشی رو پیدا کنم.");
+                if (listContainer != null && currentChatId == null) showPhoneContacts();
             }
         }
     }
