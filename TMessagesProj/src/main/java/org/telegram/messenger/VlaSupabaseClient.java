@@ -222,15 +222,15 @@ public final class VlaSupabaseClient {
             String method,
             JSONObject body,
             Session session,
-            Callback<JSONObject> callback
+            Callback<String> callback
     ) {
         if (session == null || session.accessToken.isEmpty()) {
-            deliver(callback, Result.<JSONObject>fail("Sign in is required.", 401));
+            deliver(callback, Result.<String>fail("Sign in is required.", 401));
             return;
         }
         IO.execute(() -> {
-            Result<JSONObject> result = executeJson(
-                    REST_PATH + resource, method, body, session.accessToken, true);
+            Result<String> result = executeRaw(
+                    REST_PATH + resource, method, body, session.accessToken);
             deliver(callback, result);
         });
     }
@@ -284,6 +284,25 @@ public final class VlaSupabaseClient {
             String accessToken,
             boolean authenticated
     ) {
+        Result<String> raw = executeRaw(endpoint, method, body, accessToken);
+        if (!raw.success) {
+            return Result.fail(raw.error, raw.statusCode);
+        }
+        try {
+            JSONObject json = raw.data == null || raw.data.isEmpty()
+                    ? new JSONObject() : new JSONObject(raw.data);
+            return Result.ok(json, raw.statusCode);
+        } catch (Exception e) {
+            return Result.fail("Supabase returned an unexpected response.", raw.statusCode);
+        }
+    }
+
+    private static Result<String> executeRaw(
+            String endpoint,
+            String method,
+            JSONObject body,
+            String accessToken
+    ) {
         HttpURLConnection connection = null;
         try {
             URL url = new URL(PROJECT_URL + endpoint);
@@ -309,13 +328,20 @@ public final class VlaSupabaseClient {
             InputStream stream = status >= 200 && status < 300
                     ? connection.getInputStream() : connection.getErrorStream();
             String responseText = readAll(stream);
-            JSONObject json = responseText.isEmpty() ? new JSONObject() : new JSONObject(responseText);
             if (status >= 200 && status < 300) {
-                return Result.ok(json, status);
+                return Result.ok(responseText, status);
             }
-            String message = json.optString("msg",
-                    json.optString("message", json.optString("error_description",
-                            json.optString("error", "Supabase request failed."))));
+            String message = "Supabase request failed.";
+            try {
+                JSONObject errorJson = new JSONObject(responseText);
+                message = errorJson.optString("msg",
+                        errorJson.optString("message", errorJson.optString("error_description",
+                                errorJson.optString("error", message))));
+            } catch (Exception ignored) {
+                if (!responseText.isEmpty()) {
+                    message = responseText;
+                }
+            }
             return Result.fail(message, status);
         } catch (Exception e) {
             return Result.fail(safeMessage(e), 0);
