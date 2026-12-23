@@ -43,7 +43,7 @@ public final class VlaSupabaseChatIdMapper {
                     return;
                 }
                 String uuid = rows.getJSONObject(0).optString("chat_id", "");
-                if (!VlaSupabaseMessaging.isUuid(uuid)) {
+                if (!isUuid(uuid)) {
                     fail(callback, "The saved chat UUID is invalid.", 500);
                     return;
                 }
@@ -64,7 +64,7 @@ public final class VlaSupabaseChatIdMapper {
             fail(callback, "A signed-in Supabase session is required.", 401);
             return;
         }
-        if (!VlaSupabaseMessaging.isUuid(supabaseChatUuid)) {
+        if (!isUuid(supabaseChatUuid)) {
             fail(callback, "A valid Supabase chat UUID is required.", 400);
             return;
         }
@@ -95,6 +95,10 @@ public final class VlaSupabaseChatIdMapper {
         } catch (Exception e) {
             fail(callback, "Could not prepare the UUID mapping.", 0);
         }
+    }
+
+    private static boolean isUuid(String value) {
+        return value != null && value.matches("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$");
     }
 
     private static boolean validSession(VlaSupabaseClient.Session session) {
