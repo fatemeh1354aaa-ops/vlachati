@@ -78,6 +78,7 @@ public final class VlaChatActivity extends Activity {
 
     private void onSessionReady(VlaSupabaseClient.Session value) {
         session = value;
+        VlaChatRepository.setPresence(session, true, ignored -> { });
         VlaChatRepository.loadMyProfile(session, profile -> {
             if (profile.success) {
                 showChats();
