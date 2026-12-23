@@ -400,7 +400,7 @@ public final class VlaChatActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.addView(search);
-        panel.addView(scroll, new LinearLayout.LayoutParams(-1, dp(280)));
+        panel.addView(scroll, new LinearLayout.LayoutParams(-1, (int) (280 * getResources().getDisplayMetrics().density)));
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("جست‌وجوی کاربران سوپابیس")
                 .setView(panel)
