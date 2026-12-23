@@ -418,22 +418,7 @@ public final class VlaChatActivity extends Activity {
         Button channelInfo = button("اطلاعات کانال");
         header.addView(channelInfo, wrapParams());
         channelInfo.setVisibility(View.GONE);
-        channelInfo.setOnClickListener(v -> {
-            VlaSupabaseChannels.loadChannel(chatId, session, info -> {
-                if (!info.success) {
-                    toast("اطلاعات کانال دریافت نشد: " + safe(info.error));
-                    return;
-                }
-                JSONObject row = info.data;
-                String description = row.optString("description", "");
-                String visibility = "public".equals(row.optString("visibility", "private"))
-                        ? "عمومی" : "خصوصی";
-                new AlertDialog.Builder(this).setTitle(row.optString("title", title))
-                        .setMessage("نوع: کانال " + visibility + "\\n\\n"
-                                + (description.isEmpty() ? "بدون توضیحات" : description))
-                        .setPositiveButton("باشه", null).show();
-            });
-        });
+        channelInfo.setOnClickListener(v -> showChannelActions(chatId, title));
         VlaSupabaseChannels.loadChannel(chatId, session, channel -> {
             if (channel.success && chatId.equals(currentChatId)) {
                 currentIsChannel = true;
@@ -552,6 +537,142 @@ public final class VlaChatActivity extends Activity {
                 currentMessagesScroll.post(() -> currentMessagesScroll.fullScroll(View.FOCUS_DOWN));
             }
         });
+    }
+
+    private void showChannelActions(String channelId, String fallbackTitle) {
+        VlaSupabaseChannels.loadChannel(channelId, session, result -> {
+            if (!result.success) {
+                toast("اطلاعات کانال دریافت نشد: " + safe(result.error));
+                return;
+            }
+            JSONObject channel = result.data;
+            boolean owner = session.userId.equals(channel.optString("created_by", ""));
+            java.util.ArrayList<String> actions = new java.util.ArrayList<>();
+            actions.add("اطلاعات کانال");
+            actions.add("دیدن اعضا");
+            if (owner) {
+                actions.add("افزودن عضو از کاربران سوپابیس");
+                actions.add("ویرایش کانال");
+            }
+            String[] labels = actions.toArray(new String[0]);
+            new AlertDialog.Builder(this).setTitle(channel.optString("title", fallbackTitle))
+                    .setItems(labels, (dialog, which) -> {
+                        String selected = labels[which];
+                        if ("اطلاعات کانال".equals(selected)) {
+                            String visibility = "public".equals(channel.optString("visibility", "private"))
+                                    ? "عمومی" : "خصوصی";
+                            String description = channel.optString("description", "");
+                            new AlertDialog.Builder(this).setTitle(channel.optString("title", fallbackTitle))
+                                    .setMessage("کانال " + visibility + "\\n\\n"
+                                            + (description.isEmpty() ? "بدون توضیحات" : description))
+                                    .setPositiveButton("باشه", null).show();
+                        } else if ("دیدن اعضا".equals(selected)) {
+                            showChannelMembers(channelId);
+                        } else if ("افزودن عضو از کاربران سوپابیس".equals(selected)) {
+                            showAddChannelMember(channelId);
+                        } else if ("ویرایش کانال".equals(selected)) {
+                            showEditChannel(channelId, channel);
+                        }
+                    }).setNegativeButton("بستن", null).show();
+        });
+    }
+
+    private void showChannelMembers(String channelId) {
+        VlaSupabaseChannels.loadChannelMembers(channelId, session, result -> {
+            if (!result.success) {
+                toast("دریافت اعضا ناموفق بود: " + safe(result.error));
+                return;
+            }
+            JSONArray rows = result.data;
+            String[] labels = new String[rows.length()];
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                JSONObject profile = row == null ? null : row.optJSONObject("profiles");
+                String name = profile == null ? "" : profile.optString("display_name", "");
+                if (name.isEmpty() && profile != null) name = profile.optString("username", "");
+                if (name.isEmpty()) name = "کاربر سوپابیس";
+                String role = row == null ? "member" : row.optString("role", "member");
+                labels[i] = name + ("owner".equals(role) ? " · مالک" :
+                        "admin".equals(role) ? " · مدیر" : "");
+            }
+            new AlertDialog.Builder(this).setTitle("اعضای کانال (" + rows.length() + ")")
+                    .setItems(labels, null).setPositiveButton("باشه", null).show();
+        });
+    }
+
+    private void showAddChannelMember(String channelId) {
+        EditText search = field("نام نمایشی یا نام کاربری");
+        new AlertDialog.Builder(this).setTitle("جست‌وجوی کاربران سوپابیس")
+                .setView(search).setNegativeButton("لغو", null)
+                .setPositiveButton("جست‌وجو", (dialog, which) -> {
+                    String term = search.getText().toString().trim();
+                    if (term.isEmpty()) {
+                        toast("عبارت جست‌وجو را وارد کن");
+                        return;
+                    }
+                    VlaSupabaseChannels.searchProfiles(term, 30, session, result -> {
+                        if (!result.success) {
+                            toast("جست‌وجوی کاربران ناموفق بود: " + safe(result.error));
+                            return;
+                        }
+                        JSONArray users = result.data;
+                        if (users.length() == 0) {
+                            toast("کاربری در سوپابیس پیدا نشد");
+                            return;
+                        }
+                        String[] labels = new String[users.length()];
+                        for (int i = 0; i < users.length(); i++) {
+                            JSONObject user = users.optJSONObject(i);
+                            String name = user == null ? "" : user.optString("display_name", "");
+                            String username = user == null ? "" : user.optString("username", "");
+                            labels[i] = (name.isEmpty() ? "کاربر" : name)
+                                    + (username.isEmpty() ? "" : "  @" + username);
+                        }
+                        new AlertDialog.Builder(this).setTitle("انتخاب عضو")
+                                .setItems(labels, (d, index) -> {
+                                    JSONObject selected = users.optJSONObject(index);
+                                    if (selected == null) return;
+                                    String userId = selected.optString("id", "");
+                                    VlaSupabaseChannels.addChannelMember(channelId, userId, session, added -> {
+                                        if (added.success) {
+                                            toast("عضو به کانال اضافه شد");
+                                        } else {
+                                            toast("افزودن عضو ناموفق بود: " + safe(added.error));
+                                        }
+                                    });
+                                }).setNegativeButton("بستن", null).show();
+                    });
+                }).show();
+    }
+
+    private void showEditChannel(String channelId, JSONObject channel) {
+        EditText title = field("نام کانال");
+        title.setText(channel.optString("title", ""));
+        EditText description = field("توضیحات");
+        description.setText(channel.optString("description", ""));
+        android.widget.CheckBox isPublic = new android.widget.CheckBox(this);
+        isPublic.setText("کانال عمومی و قابل جست‌وجو");
+        isPublic.setTextColor(DARK);
+        isPublic.setChecked("public".equals(channel.optString("visibility", "private")));
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(24, 12, 24, 4);
+        fields.addView(title);
+        fields.addView(description);
+        fields.addView(isPublic);
+        new AlertDialog.Builder(this).setTitle("ویرایش کانال")
+                .setView(fields).setNegativeButton("لغو", null)
+                .setPositiveButton("ذخیره", (dialog, which) ->
+                        VlaSupabaseChannels.updateChannel(channelId, title.getText().toString(),
+                                description.getText().toString(),
+                                isPublic.isChecked() ? "public" : "private", session, saved -> {
+                                    if (saved.success) {
+                                        toast("اطلاعات کانال ذخیره شد");
+                                        openChat(channelId, title.getText().toString().trim());
+                                    } else {
+                                        toast("ویرایش کانال ناموفق بود: " + safe(saved.error));
+                                    }
+                                })).show();
     }
 
     private void loadMessageAttachments(String messageId, LinearLayout target, boolean mine) {
