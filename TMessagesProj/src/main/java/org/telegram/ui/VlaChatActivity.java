@@ -335,6 +335,22 @@ public final class VlaChatActivity extends Activity {
         Button phoneContacts = button("پیدا کردن دوستان از مخاطبین گوشی");
         content.addView(phoneContacts, marginParams());
         phoneContacts.setOnClickListener(v -> requestPhoneContactsAccess());
+        Button phonePrivacy = button("تنظیم پیدا شدن با شماره تلفن");
+        content.addView(phonePrivacy, marginParams());
+        phonePrivacy.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("پیدا شدن با شماره تلفن")
+                .setMessage("اگر فعالش کنی، افرادی که شماره‌ات را در مخاطبین گوشی‌شان دارند می‌توانند حساب VlaChati تو را پیدا کنند. خود شماره تلفنت نمایش داده نمی‌شود.")
+                .setPositiveButton("فعال کردن", (d, w) ->
+                        VlaChatRepository.setPhoneDiscoverability(session, true, saved -> {
+                            if (saved.success) toast("پیدا شدن با شماره فعال شد");
+                            else toast("ذخیره تنظیم ناموفق بود: " + safe(saved.error));
+                        }))
+                .setNeutralButton("غیرفعال کردن", (d, w) ->
+                        VlaChatRepository.setPhoneDiscoverability(session, false, saved -> {
+                            if (saved.success) toast("پیدا شدن با شماره غیرفعال شد");
+                            else toast("ذخیره تنظیم ناموفق بود: " + safe(saved.error));
+                        }))
+                .setNegativeButton("بستن", null).show());
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         content.addView(listContainer, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -349,7 +365,7 @@ public final class VlaChatActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("دسترسی به مخاطبین")
-                .setMessage("برای پیدا کردن دوستانی که در VlaChati حساب دارند، شماره‌ها فقط برای تطبیق امن بررسی می‌شوند. دفترچه تلفن ذخیره یا آپلود نمی‌شود.")
+                .setMessage("برای پیدا کردن دوستانی که در VlaChati حساب دارند، شماره‌ها فقط برای تطبیق ارسال می‌شوند و در پایگاه داده ذخیره نمی‌شوند؛ نام‌ها و کل دفترچه تلفن ارسال نمی‌شود.")
                 .setNegativeButton("فعلاً نه", null)
                 .setPositiveButton("اجازه دسترسی", (d, w) ->
                         requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQUEST_PHONE_CONTACTS))
@@ -439,11 +455,18 @@ public final class VlaChatActivity extends Activity {
         if (raw == null) return null;
         String value = raw.trim();
         if (value.isEmpty()) return null;
-        value = value.replaceAll("[٠-٩]", "").replaceAll("[۰-۹]", "");
-        String normalized = PhoneNumberUtils.normalizeNumber(value);
-        if (normalized == null || normalized.length() < 7) return null;
+        StringBuilder westernDigits = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            int digit = Character.digit(ch, 10);
+            if (digit >= 0) westernDigits.append((char) ('0' + digit));
+            else if (ch == '+' && westernDigits.length() == 0) westernDigits.append(ch);
+        }
+        String normalized = PhoneNumberUtils.normalizeNumber(westernDigits.toString());
+        if (normalized == null || normalized.replace("+", "").length() < 7) return null;
         if (normalized.startsWith("+")) return normalized;
         if (normalized.startsWith("00")) return "+" + normalized.substring(2);
+        if (normalized.startsWith("09") && normalized.length() == 11) return "+98" + normalized.substring(1);
         return PhoneNumberUtils.formatNumberToE164(normalized, Locale.getDefault().getCountry());
     }
 
