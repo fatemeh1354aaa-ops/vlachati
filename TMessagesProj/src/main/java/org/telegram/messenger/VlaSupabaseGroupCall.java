@@ -59,7 +59,7 @@ public final class VlaSupabaseGroupCall {
         }
         List<PeerConnection.IceServer> configuredIceServers =
                 (iceServers == null || iceServers.isEmpty())
-                        ? publicStunServers() : iceServers;
+                        ? VlaIceServers.publicStunServers() : iceServers;
         if (!isUuid(supabaseChatId) || factory == null || localAudio == null
                 || configuredIceServers.isEmpty() || listener == null) {
             callback.onComplete(VlaSupabaseClient.Result.<VlaSupabaseGroupCall>fail(
@@ -150,14 +150,6 @@ public final class VlaSupabaseGroupCall {
             listener.onError("Could not end the Supabase call.");
             listener.onEnded();
         }
-    }
-
-    /** Public STUN fallback for initial connectivity checks. STUN does not relay media. */
-    public static List<PeerConnection.IceServer> publicStunServers() {
-        java.util.ArrayList<PeerConnection.IceServer> servers = new java.util.ArrayList<>();
-        servers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
-        servers.add(PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer());
-        return servers;
     }
 
     private static boolean isUuid(String value) {
