@@ -71,57 +71,6 @@ public final class VlaSupabaseGroupCall {
         call.create(callback);
     }
 
-    /** Join an already active group voice call by its Supabase UUID. */
-    public static void join(Context context, String supabaseChatId, String activeCallId,
-            PeerConnectionFactory factory, AudioTrack localAudio,
-            List<PeerConnection.IceServer> iceServers, Listener listener,
-            VlaSupabaseClient.Callback<VlaSupabaseGroupCall> callback) {
-        VlaSupabaseClient.Result<VlaSupabaseClient.Session> saved =
-                VlaSupabaseClient.restoreSession(context);
-        if (!saved.success) {
-            callback.onComplete(VlaSupabaseClient.Result.<VlaSupabaseGroupCall>fail(
-                    saved.error, saved.statusCode));
-            return;
-        }
-        List<PeerConnection.IceServer> configured =
-                (iceServers == null || iceServers.isEmpty())
-                        ? VlaIceServers.publicStunServers() : iceServers;
-        if (!isUuid(supabaseChatId) || !isUuid(activeCallId) || factory == null
-                || localAudio == null || configured.isEmpty() || listener == null) {
-            callback.onComplete(VlaSupabaseClient.Result.<VlaSupabaseGroupCall>fail(
-                    "A valid active group call and audio configuration are required.", 400));
-            return;
-        }
-        VlaSupabaseGroupCall call = new VlaSupabaseGroupCall(saved.data, supabaseChatId,
-                factory, localAudio, configured, listener);
-        call.callId = activeCallId;
-        call.joinExisting(callback);
-    }
-
-    private void joinExisting(VlaSupabaseClient.Callback<VlaSupabaseGroupCall> callback) {
-        String resource = "calls?select=id&chat_id=eq." + Uri.encode(chatId)
-                + "&id=eq." + Uri.encode(callId) + "&status=eq.accepted&limit=1";
-        VlaSupabaseClient.requestRest(resource, "GET", null, session, result -> {
-            if (!result.success) {
-                callback.onComplete(VlaSupabaseClient.Result.<VlaSupabaseGroupCall>fail(
-                        result.error, result.statusCode));
-                return;
-            }
-            try {
-                JSONArray rows = new JSONArray(result.data);
-                if (rows.length() == 0) {
-                    callback.onComplete(VlaSupabaseClient.Result.<VlaSupabaseGroupCall>fail(
-                            "This group call is no longer active.", 404));
-                    return;
-                }
-                join(callback);
-            } catch (Exception e) {
-                callback.onComplete(VlaSupabaseClient.Result.<VlaSupabaseGroupCall>fail(
-                        "Could not read the active group call.", 0));
-            }
-        });
-    }
-
     private void create(VlaSupabaseClient.Callback<VlaSupabaseGroupCall> callback) {
         try {
             JSONObject body = new JSONObject();
@@ -159,12 +108,6 @@ public final class VlaSupabaseGroupCall {
             }
             @Override public void onError(String error) {
                 if (!stopped) listener.onError(error);
-            }
-            @Override public void onCallEnded() {
-                if (stopped) return;
-                stopped = true;
-                if (mesh != null) mesh.close();
-                listener.onEnded();
             }
         });
         roster.join();
