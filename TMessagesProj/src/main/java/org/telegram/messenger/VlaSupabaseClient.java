@@ -303,6 +303,27 @@ public final class VlaSupabaseClient {
         });
     }
 
+    /** Delete a private Storage object during rollback after a failed attachment save. */
+    public static void deleteStorageObject(String bucket, String objectPath,
+            Session session, Callback<Boolean> callback) {
+        if (session == null || session.accessToken.isEmpty()) {
+            deliver(callback, Result.<Boolean>fail("Sign in is required.", 401));
+            return;
+        }
+        if (bucket == null || bucket.isEmpty() || objectPath == null || objectPath.isEmpty()) {
+            deliver(callback, Result.<Boolean>fail("Storage object path is missing.", 400));
+            return;
+        }
+        String endpoint = "/storage/v1/object/" + Uri.encode(bucket) + "/"
+                + Uri.encode(objectPath, "/");
+        IO.execute(() -> {
+            Result<String> response = executeRaw(endpoint, "DELETE", null, session.accessToken);
+            deliver(callback, response.success
+                    ? Result.ok(Boolean.TRUE, response.statusCode)
+                    : Result.<Boolean>fail(response.error, response.statusCode));
+        });
+    }
+
     /** Create a short-lived URL for reading a private Storage object. */
     public static void createSignedStorageUrl(String bucket, String objectPath, int expiresInSeconds,
             Session session, Callback<String> callback) {
