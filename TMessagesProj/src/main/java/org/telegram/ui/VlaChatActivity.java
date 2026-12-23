@@ -41,14 +41,6 @@ import org.telegram.messenger.VlaSupabaseClient;
 import org.telegram.messenger.VlaSupabaseChannels;
 import org.telegram.messenger.VlaSupabaseMessaging;
 import org.telegram.messenger.VlaSupabaseRealtime;
-import org.telegram.messenger.VlaSupabaseGroupCall;
-import org.telegram.messenger.VlaSupabaseDirectCall;
-import org.telegram.messenger.VlaIceServers;
-import org.webrtc.AudioSource;
-import org.webrtc.AudioTrack;
-import org.webrtc.MediaConstraints;
-import org.webrtc.PeerConnectionFactory;
-import org.webrtc.audio.JavaAudioDeviceModule;
 
 /**
  * VlaChati's Supabase-backed launcher and basic chat client.
@@ -86,14 +78,6 @@ public final class VlaChatActivity extends Activity {
     private boolean phoneContactsPermissionRequestedThisRun;
     private VlaSupabaseRealtime messageRealtime;
     private volatile boolean realtimeConnected;
-    private PeerConnectionFactory callPeerFactory;
-    private JavaAudioDeviceModule callAudioModule;
-    private AudioSource callAudioSource;
-    private AudioTrack callAudioTrack;
-    private VlaSupabaseGroupCall activeGroupCall;
-    private VlaSupabaseDirectCall activeDirectCall;
-    private AlertDialog activeCallDialog;
-    private boolean callMuted;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -197,7 +181,6 @@ public final class VlaChatActivity extends Activity {
     }
 
     private void showChats() {
-        stopDirectCallWatcher();
         stopMessageSync();
         currentMessagesView = null;
         currentMessagesScroll = null;
@@ -729,7 +712,6 @@ public final class VlaChatActivity extends Activity {
 
     private void openChat(String chatId, String title) {
         if (chatId == null || chatId.isEmpty()) return;
-        stopDirectCallWatcher();
         stopMessageSync();
         currentChatId = chatId;
         lastRenderedChatId = null;
@@ -746,14 +728,6 @@ public final class VlaChatActivity extends Activity {
         header.addView(chatInfo, wrapParams());
         chatInfo.setVisibility(View.GONE);
         chatInfo.setOnClickListener(v -> showChannelActions(chatId, title));
-        Button voiceCall = button("گفتگوی صوتی گروهی");
-        header.addView(voiceCall, wrapParams());
-        voiceCall.setVisibility(View.GONE);
-        voiceCall.setOnClickListener(v -> startGroupVoiceCall(chatId, title, voiceCall));
-        Button directCall = button("تماس صوتی");
-        header.addView(directCall, wrapParams());
-        directCall.setVisibility(View.GONE);
-        directCall.setOnClickListener(v -> startDirectAudioCall(chatId, title, directCall));
         ScrollView scroll = new ScrollView(this);
         LinearLayout messages = new LinearLayout(this);
         messages.setOrientation(LinearLayout.VERTICAL);
@@ -781,10 +755,6 @@ public final class VlaChatActivity extends Activity {
             JSONObject chat = details.data;
             String type = chat.optString("chat_type", "direct");
             currentIsChannel = "channel".equals(type);
-            voiceCall.setVisibility("group".equals(type) ? View.VISIBLE : View.GONE);
-            directCall.setVisibility("direct".equals(type) ? View.VISIBLE : View.GONE);
-            if ("direct".equals(type)) watchDirectIncomingCalls(chatId, title);
-            else stopDirectCallWatcher();
             String memberQuery = "chat_members?select=role&chat_id=eq." + Uri.encode(chatId)
                     + "&user_id=eq." + Uri.encode(session.userId) + "&limit=1";
             VlaSupabaseClient.requestRest(memberQuery, "GET", null, session, membership -> {
@@ -816,313 +786,6 @@ public final class VlaChatActivity extends Activity {
                 }
             });
         });
-    }
-
-
-
-    private boolean ensureCallMediaPermission() {
-        if (android.os.Build.VERSION.SDK_INT >= 23
-                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 7310);
-            toast("برای تماس، اجازهٔ میکروفون را بده و دوباره تلاش کن.");
-            return false;
-        }
-        return true;
-    }
-
-    private boolean prepareCallMedia() {
-        try {
-            if (callPeerFactory != null && callAudioTrack != null) return true;
-            PeerConnectionFactory.initialize(
-                    PeerConnectionFactory.InitializationOptions.builder(getApplicationContext())
-                            .createInitializationOptions());
-            callAudioModule = JavaAudioDeviceModule.builder(getApplicationContext()).createAudioDeviceModule();
-            callPeerFactory = PeerConnectionFactory.builder()
-                    .setAudioDeviceModule(callAudioModule)
-                    .createPeerConnectionFactory();
-            callAudioSource = callPeerFactory.createAudioSource(new MediaConstraints());
-            callAudioTrack = callPeerFactory.createAudioTrack("vlachati-call-audio", callAudioSource);
-            callAudioTrack.setEnabled(true);
-            return true;
-        } catch (Exception e) {
-            releaseCallMedia();
-            toast("راه‌اندازی میکروفون یا WebRTC ناموفق بود.");
-            return false;
-        }
-    }
-
-    private VlaSupabaseDirectCall.Listener directCallListener(String title) {
-        return new VlaSupabaseDirectCall.Listener() {
-            @Override public void onIncoming(String callId, String callerId) {
-                if (isFinishing() || activeDirectCall == null) return;
-                new AlertDialog.Builder(VlaChatActivity.this)
-                        .setTitle("تماس صوتی ورودی")
-                        .setMessage("از " + title + " تماس داری.")
-                        .setCancelable(false)
-                        .setNegativeButton("رد تماس", (d, w) -> activeDirectCall.reject(callId, ignored -> { }))
-                        .setPositiveButton("پاسخ", (d, w) -> {
-                            if (!ensureCallMediaPermission() || !prepareCallMedia()) return;
-                            activeDirectCall.configureMedia(callPeerFactory, callAudioTrack);
-                            activeDirectCall.accept(callId, callerId, accepted -> {
-                                if (accepted.success) showDirectCallControls(title);
-                                else toast("پاسخ به تماس ناموفق بود: " + safe(accepted.error));
-                            });
-                        }).show();
-            }
-            @Override public void onState(org.webrtc.PeerConnection.IceConnectionState state) {
-                if (state == org.webrtc.PeerConnection.IceConnectionState.CONNECTED) {
-                    runOnUiThread(() -> toast("تماس برقرار شد."));
-                } else if (state == org.webrtc.PeerConnection.IceConnectionState.FAILED) {
-                    runOnUiThread(() -> toast("اتصال تماس برقرار نشد؛ شبکه یا TURN را بررسی کن."));
-                }
-            }
-            @Override public void onError(String error) {
-                runOnUiThread(() -> toast("خطای تماس: " + safe(error)));
-            }
-            @Override public void onEnded() {
-                runOnUiThread(() -> {
-                    dismissCallDialog();
-                    activeDirectCall = null;
-                    releaseCallMedia();
-                    toast("تماس پایان یافت.");
-                    if (currentChatId != null && !isFinishing()) {
-                        watchDirectIncomingCalls(currentChatId, currentChatTitle);
-                    }
-                });
-            }
-        };
-    }
-
-    private void watchDirectIncomingCalls(String chatId, String title) {
-        stopDirectCallWatcher();
-        activeDirectCall = new VlaSupabaseDirectCall(session, chatId, null, null,
-                directCallListener(title));
-        activeDirectCall.watchIncoming();
-    }
-
-    private void stopDirectCallWatcher() {
-        if (activeDirectCall != null && !activeDirectCallIsActive()) {
-            activeDirectCall.stopWatching();
-            activeDirectCall = null;
-        }
-    }
-
-    private boolean activeDirectCallIsActive() {
-        // The manager owns its active state; the activity keeps it while call controls are visible.
-        return activeCallDialog != null && activeCallDialog.isShowing();
-    }
-
-    private void startDirectAudioCall(String chatId, String title, Button trigger) {
-        if (activeDirectCallIsActive()) {
-            toast("تماس فعالی داری.");
-            return;
-        }
-        if (!ensureCallMediaPermission() || !prepareCallMedia()) return;
-        trigger.setEnabled(false);
-        String query = "chat_members?select=user_id&chat_id=eq." + Uri.encode(chatId)
-                + "&user_id=neq." + Uri.encode(session.userId) + "&limit=1";
-        VlaSupabaseClient.requestRest(query, "GET", null, session, members -> {
-            trigger.setEnabled(true);
-            if (!members.success) {
-                toast("مخاطب تماس پیدا نشد: " + safe(members.error));
-                releaseCallMedia();
-                return;
-            }
-            try {
-                JSONArray rows = new JSONArray(members.data);
-                if (rows.length() != 1) {
-                    toast("این گفتگو دقیقاً دو عضو فعال ندارد.");
-                    releaseCallMedia();
-                    return;
-                }
-                String remoteId = rows.getJSONObject(0).optString("user_id", "");
-                stopDirectCallWatcher();
-                activeDirectCall = new VlaSupabaseDirectCall(session, chatId,
-                        callPeerFactory, callAudioTrack, directCallListener(title));
-                activeDirectCall.startOutgoing(remoteId, started -> {
-                    if (started.success) showDirectCallControls(title);
-                    else {
-                        toast("شروع تماس ناموفق بود: " + safe(started.error));
-                        activeDirectCall = null;
-                        releaseCallMedia();
-                    }
-                });
-            } catch (Exception e) {
-                releaseCallMedia();
-                toast("فهرست اعضای گفتگو معتبر نیست.");
-            }
-        });
-    }
-
-    private void showDirectCallControls(String title) {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(24, 16, 24, 8);
-        panel.addView(text("تماس صوتی در حال اجراست", 16, DARK, true));
-        Button mute = button("بی‌صدا کردن میکروفون");
-        panel.addView(mute, marginParams());
-        mute.setOnClickListener(v -> {
-            callMuted = !callMuted;
-            if (callAudioTrack != null) callAudioTrack.setEnabled(!callMuted);
-            mute.setText(callMuted ? "فعال کردن میکروفون" : "بی‌صدا کردن میکروفون");
-        });
-        Button end = button("پایان تماس");
-        panel.addView(end, marginParams());
-        activeCallDialog = new AlertDialog.Builder(this).setTitle(title)
-                .setView(panel).setCancelable(false).create();
-        end.setOnClickListener(v -> {
-            if (activeDirectCall != null) {
-                VlaSupabaseDirectCall call = activeDirectCall;
-                activeDirectCall = null;
-                call.end();
-            }
-            dismissCallDialog();
-            releaseCallMedia();
-        });
-        activeCallDialog.show();
-    }
-
-    private void startGroupVoiceCall(String chatId, String title, Button trigger) {
-        if (activeGroupCall != null) {
-            toast("همین حالا در یک گفتگوی صوتی هستی.");
-            return;
-        }
-        if (!ensureCallMediaPermission() || !prepareCallMedia()) return;
-        trigger.setEnabled(false);
-        String query = "calls?select=id&chat_id=eq." + Uri.encode(chatId)
-                + "&status=eq.accepted&order=started_at.desc&limit=1";
-        VlaSupabaseClient.requestRest(query, "GET", null, session, active -> {
-            if (!active.success) {
-                trigger.setEnabled(true);
-                releaseCallMedia();
-                toast("بررسی گفتگوی صوتی فعال ناموفق بود: " + safe(active.error));
-                return;
-            }
-            String activeCallId = null;
-            try {
-                JSONArray rows = new JSONArray(active.data);
-                if (rows.length() > 0) activeCallId = rows.getJSONObject(0).optString("id", null);
-            } catch (Exception ignored) { }
-            connectGroupVoiceCall(chatId, title, trigger, activeCallId);
-        });
-    }
-
-    private void connectGroupVoiceCall(String chatId, String title, Button trigger, String activeCallId) {
-        try {
-            VlaSupabaseGroupCall.Listener listener = new VlaSupabaseGroupCall.Listener() {
-                @Override public void onJoined(String callId) { }
-                @Override public void onPeerState(String userId,
-                        org.webrtc.PeerConnection.IceConnectionState state) { }
-                @Override public void onError(String error) {
-                    runOnUiThread(() -> toast("خطای گفتگوی صوتی: " + safe(error)));
-                }
-                @Override public void onEnded() {
-                    runOnUiThread(() -> {
-                        dismissCallDialog();
-                        releaseCallMedia();
-                        toast("گفتگوی صوتی پایان یافت.");
-                    });
-                }
-            };
-            VlaSupabaseClient.Callback<VlaSupabaseGroupCall> callback = result -> runOnUiThread(() -> {
-                trigger.setEnabled(true);
-                if (!result.success) {
-                    releaseCallMedia();
-                    toast("ورود به گفتگوی صوتی ناموفق بود: " + safe(result.error));
-                } else {
-                    activeGroupCall = result.data;
-                    showGroupCallControls(title);
-                }
-            });
-            if (activeCallId == null || activeCallId.isEmpty()) {
-                VlaSupabaseGroupCall.start(this, chatId, callPeerFactory, callAudioTrack,
-                        VlaIceServers.publicStunServers(), listener, callback);
-            } else {
-                VlaSupabaseGroupCall.join(this, chatId, activeCallId, callPeerFactory,
-                        callAudioTrack, VlaIceServers.publicStunServers(), listener, callback);
-            }
-        } catch (Exception e) {
-            trigger.setEnabled(true);
-            releaseCallMedia();
-            toast("راه‌اندازی میکروفون یا WebRTC ناموفق بود.");
-        }
-    }
-
-    private void showGroupCallControls(String title) {
-        if (isFinishing() || activeGroupCall == null) return;
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(24, 16, 24, 8);
-        TextView state = text("گفتگوی صوتی گروهی فعال است", 16, DARK, true);
-        panel.addView(state);
-        Button mute = button("بی‌صدا کردن میکروفون");
-        panel.addView(mute, marginParams());
-        mute.setOnClickListener(v -> {
-            callMuted = !callMuted;
-            activeGroupCall.setMuted(callMuted);
-            mute.setText(callMuted ? "فعال کردن میکروفون" : "بی‌صدا کردن میکروفون");
-        });
-        Button end = button("پایان گفتگو");
-        panel.addView(end, marginParams());
-        activeCallDialog = new AlertDialog.Builder(this).setTitle(title)
-                .setView(panel).setCancelable(false).create();
-        end.setOnClickListener(v -> {
-            if (activeGroupCall != null) {
-                VlaSupabaseGroupCall call = activeGroupCall;
-                activeGroupCall = null;
-                call.stop();
-            }
-            dismissCallDialog();
-            releaseCallMedia();
-        });
-        activeCallDialog.show();
-    }
-
-    private void dismissCallDialog() {
-        if (activeCallDialog != null) {
-            activeCallDialog.dismiss();
-            activeCallDialog = null;
-        }
-    }
-
-    private void releaseCallMedia() {
-        callMuted = false;
-        if (callAudioTrack != null) {
-            callAudioTrack.setEnabled(false);
-            callAudioTrack.dispose();
-            callAudioTrack = null;
-        }
-        if (callAudioSource != null) {
-            callAudioSource.dispose();
-            callAudioSource = null;
-        }
-        if (callPeerFactory != null) {
-            callPeerFactory.dispose();
-            callPeerFactory = null;
-        }
-        if (callAudioModule != null) {
-            callAudioModule.release();
-            callAudioModule = null;
-        }
-        activeGroupCall = null;
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (activeDirectCall != null) {
-            VlaSupabaseDirectCall direct = activeDirectCall;
-            activeDirectCall = null;
-            direct.end();
-            direct.stopWatching();
-        }
-        if (activeGroupCall != null) {
-            VlaSupabaseGroupCall call = activeGroupCall;
-            activeGroupCall = null;
-            call.stop();
-        }
-        dismissCallDialog();
-        releaseCallMedia();
-        super.onDestroy();
     }
 
     private void loadMessages(LinearLayout target) {
