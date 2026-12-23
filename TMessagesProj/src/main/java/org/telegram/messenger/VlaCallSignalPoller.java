@@ -64,7 +64,7 @@ public final class VlaCallSignalPoller {
             } else {
                 listener.onError(result.error);
             }
-            if (running && current == generation) main.postDelayed(tick, 1000);
+            if (running && current == generation) main.postDelayed(tick, 500);
         });
     }
 }
