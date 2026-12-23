@@ -6,6 +6,8 @@
  */
 package org.telegram.messenger;
 
+import android.net.Uri;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -248,6 +250,93 @@ public final class VlaSupabaseClient {
             Result<String> result = executeRaw(
                     REST_PATH + resource, method, body, session.accessToken);
             deliver(callback, result);
+        });
+    }
+
+
+    /** Upload a private object using the current user's JWT and Storage RLS policies. */
+    public static void uploadStorageObject(String bucket, String objectPath, byte[] bytes,
+            String contentType, Session session, Callback<String> callback) {
+        if (session == null || session.accessToken.isEmpty()) {
+            deliver(callback, Result.<String>fail("Sign in is required.", 401));
+            return;
+        }
+        if (bucket == null || bucket.isEmpty() || objectPath == null || objectPath.isEmpty()
+                || bytes == null || bytes.length == 0) {
+            deliver(callback, Result.<String>fail("File data is missing.", 400));
+            return;
+        }
+        IO.execute(() -> {
+            String endpoint = "/storage/v1/object/" + Uri.encode(bucket) + "/"
+                    + Uri.encode(objectPath, "/");
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL(PROJECT_URL + endpoint);
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                connection.setReadTimeout(60000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("apikey", PUBLISHABLE_KEY);
+                connection.setRequestProperty("Authorization", "Bearer " + session.accessToken);
+                connection.setRequestProperty("Content-Type",
+                        contentType == null || contentType.isEmpty()
+                                ? "application/octet-stream" : contentType);
+                connection.setRequestProperty("x-upsert", "false");
+                connection.setFixedLengthStreamingMode(bytes.length);
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(bytes);
+                }
+                int status = connection.getResponseCode();
+                InputStream stream = status >= 200 && status < 300
+                        ? connection.getInputStream() : connection.getErrorStream();
+                String response = readAll(stream);
+                Result<String> result = status >= 200 && status < 300
+                        ? Result.ok(response, status)
+                        : Result.<String>fail("Storage upload failed (" + status + "): " + response, status);
+                deliver(callback, result);
+            } catch (Exception e) {
+                deliver(callback, Result.<String>fail(safeMessage(e), 0));
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
+    /** Create a short-lived URL for reading a private Storage object. */
+    public static void createSignedStorageUrl(String bucket, String objectPath, int expiresInSeconds,
+            Session session, Callback<String> callback) {
+        if (session == null || session.accessToken.isEmpty()) {
+            deliver(callback, Result.<String>fail("Sign in is required.", 401));
+            return;
+        }
+        JSONObject body = new JSONObject();
+        try { body.put("expiresIn", Math.max(60, Math.min(expiresInSeconds, 86400))); }
+        catch (Exception e) {
+            deliver(callback, Result.<String>fail("Could not prepare signed URL request.", 0));
+            return;
+        }
+        String endpoint = "/storage/v1/object/sign/" + Uri.encode(bucket) + "/"
+                + Uri.encode(objectPath, "/");
+        IO.execute(() -> {
+            Result<String> response = executeRaw(endpoint, "POST", body, session.accessToken);
+            if (!response.success) {
+                deliver(callback, Result.<String>fail(response.error, response.statusCode));
+                return;
+            }
+            try {
+                JSONObject json = new JSONObject(response.data);
+                String signed = json.optString("signedURL", "");
+                if (signed.isEmpty()) {
+                    deliver(callback, Result.<String>fail("Storage returned no signed URL.", response.statusCode));
+                } else {
+                    deliver(callback, Result.ok(signed.startsWith("http")
+                            ? signed : PROJECT_URL + (signed.startsWith("/") ? signed : "/" + signed),
+                            response.statusCode));
+                }
+            } catch (Exception e) {
+                deliver(callback, Result.<String>fail("Invalid signed URL response.", response.statusCode));
+            }
         });
     }
 
