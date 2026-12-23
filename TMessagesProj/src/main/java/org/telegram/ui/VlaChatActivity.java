@@ -440,7 +440,12 @@ public final class VlaChatActivity extends Activity {
                 String userId = user.optString("user_id", "");
                 String displayName = user.optString("display_name", "کاربر VlaChati");
                 String username = user.optString("username", "");
-                Button item = button(displayName + (username.isEmpty() ? "" : "  ·  @" + username));
+                String matchedPhone = user.optString("matched_phone", "");
+                String localName = localContacts.get(matchedPhone);
+                String label = (localName == null || localName.isEmpty() ? displayName : localName)
+                        + "  ·  " + displayName
+                        + (username.isEmpty() ? "" : "  ·  @" + username);
+                Button item = button(label);
                 item.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
                 listContainer.addView(item, marginParams());
                 item.setOnClickListener(v -> VlaChatRepository.createDirectChat(session, userId, direct -> {
