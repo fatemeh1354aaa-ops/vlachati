@@ -13,6 +13,11 @@ const json = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
+async function sha256(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -27,15 +32,17 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Unauthorized" }, 401);
   }
 
-  // The token is generated inside Supabase Vault and is never stored in app code.
+  // Only a SHA-256 hash is readable through the public table; the token stays in Vault.
   const verifier = createClient(url, publishableKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  const { data: validToken, error: tokenError } = await verifier.rpc(
-    "is_valid_vlachati_cleanup_token",
-    { p_token: cleanupToken },
-  );
-  if (tokenError || validToken !== true) return json({ error: "Unauthorized" }, 401);
+  const [{ data: guard, error: guardError }, suppliedHash] = await Promise.all([
+    verifier.from("vlachati_cleanup_guard").select("token_hash").eq("singleton", true).maybeSingle(),
+    sha256(cleanupToken),
+  ]);
+  if (guardError || !guard || guard.token_hash !== suppliedHash) {
+    return json({ error: "Unauthorized" }, 401);
+  }
 
   const supabase = createClient(url, secretKey, {
     auth: { autoRefreshToken: false, persistSession: false },
