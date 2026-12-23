@@ -335,6 +335,12 @@ public final class VlaChatActivity extends Activity {
                     JSONObject message = rows.optJSONObject(i);
                     if (message == null) continue;
                     boolean mine = session.userId.equals(message.optString("sender_id", ""));
+                    if (!mine) {
+                        String messageId = message.optString("id", "");
+                        if (!messageId.isEmpty()) {
+                            VlaChatRepository.markMessageRead(session, messageId, ignored -> { });
+                        }
+                    }
                     String body = message.optString("body", "");
                     if (!message.isNull("deleted_for_everyone_at")) body = "این پیام حذف شده است";
                     TextView bubble = text((mine ? "شما\\n" : "کاربر\\n") + body,
