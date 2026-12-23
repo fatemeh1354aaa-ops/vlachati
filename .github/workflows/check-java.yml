@@ -30,3 +30,9 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VlaChati-debug-APK
+          path: '**/build/outputs/apk/**/*.apk'
+          if-no-files-found: error
