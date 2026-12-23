@@ -253,8 +253,17 @@ public final class VlaChatActivity extends Activity {
                     VlaChatRepository.createGroup(session, groupName,
                             description.getText().toString(), result -> {
                                 if (result.success) {
+                                    String createdGroupId = result.data;
                                     toast("گروه ساخته شد");
                                     loadChatsIntoView();
+                                    new AlertDialog.Builder(this)
+                                            .setTitle("افزودن اعضای گروه")
+                                            .setMessage("می‌خواهی همین حالا کاربران سوپابیس را به گروه اضافه کنی؟")
+                                            .setNegativeButton("بعداً", (d, w) -> openChat(createdGroupId, groupName))
+                                            .setPositiveButton("افزودن عضو", (d, w) -> {
+                                                openChat(createdGroupId, groupName);
+                                                showAddChannelMember(createdGroupId);
+                                            }).show();
                                 } else {
                                     toast("ساخت گروه ناموفق بود: " + safe(result.error));
                                 }
@@ -419,10 +428,10 @@ public final class VlaChatActivity extends Activity {
         Button back = button("بازگشت");
         header.addView(back, wrapParams());
         back.setOnClickListener(v -> showChats());
-        Button channelInfo = button("اطلاعات کانال");
-        header.addView(channelInfo, wrapParams());
-        channelInfo.setVisibility(View.GONE);
-        channelInfo.setOnClickListener(v -> showChannelActions(chatId, title));
+        Button chatInfo = button("مدیریت");
+        header.addView(chatInfo, wrapParams());
+        chatInfo.setVisibility(View.GONE);
+        chatInfo.setOnClickListener(v -> showChannelActions(chatId, title));
         ScrollView scroll = new ScrollView(this);
         LinearLayout messages = new LinearLayout(this);
         messages.setOrientation(LinearLayout.VERTICAL);
@@ -445,13 +454,27 @@ public final class VlaChatActivity extends Activity {
         Button send = button("ارسال");
         composer.addView(send, wrapParams());
         content.addView(composer);
-        VlaSupabaseChannels.loadChannel(chatId, session, channel -> {
-            if (channel.success && chatId.equals(currentChatId)) {
-                currentIsChannel = true;
-                currentCanPost = session.userId.equals(channel.data.optString("created_by", ""));
-                channelInfo.setVisibility(View.VISIBLE);
-                if (!currentCanPost) composer.setVisibility(View.GONE);
-            }
+        VlaChatRepository.loadChatDetails(session, chatId, details -> {
+            if (!details.success || !chatId.equals(currentChatId)) return;
+            JSONObject chat = details.data;
+            String type = chat.optString("chat_type", "direct");
+            currentIsChannel = "channel".equals(type);
+            String memberQuery = "chat_members?select=role&chat_id=eq." + Uri.encode(chatId)
+                    + "&user_id=eq." + Uri.encode(session.userId) + "&limit=1";
+            VlaSupabaseClient.requestRest(memberQuery, "GET", null, session, membership -> {
+                if (!chatId.equals(currentChatId)) return;
+                String role = "";
+                try {
+                    JSONArray members = new JSONArray(membership.data == null ? "[]" : membership.data);
+                    if (membership.success && members.length() > 0) {
+                        role = members.getJSONObject(0).optString("role", "member");
+                    }
+                } catch (Exception ignored) { }
+                boolean owner = session.userId.equals(chat.optString("created_by", ""));
+                currentCanPost = !currentIsChannel || owner || "owner".equals(role) || "admin".equals(role);
+                chatInfo.setVisibility(View.VISIBLE);
+                if (currentIsChannel && !currentCanPost) composer.setVisibility(View.GONE);
+            });
         });
         send.setOnClickListener(v -> {
             String body = input.getText().toString();
@@ -548,40 +571,51 @@ public final class VlaChatActivity extends Activity {
     }
 
     private void showChannelActions(String channelId, String fallbackTitle) {
-        VlaSupabaseChannels.loadChannel(channelId, session, result -> {
+        VlaChatRepository.loadChatDetails(session, channelId, result -> {
             if (!result.success) {
                 toast("اطلاعات کانال دریافت نشد: " + safe(result.error));
                 return;
             }
             JSONObject channel = result.data;
+            String chatType = channel.optString("chat_type", "group");
+            boolean isChannel = "channel".equals(chatType);
             boolean owner = session.userId.equals(channel.optString("created_by", ""));
-            java.util.ArrayList<String> actions = new java.util.ArrayList<>();
-            actions.add("اطلاعات کانال");
-            actions.add("دیدن اعضا");
-            if (owner) {
-                actions.add("افزودن عضو از کاربران سوپابیس");
-                actions.add("ویرایش کانال");
-            }
-            String[] labels = actions.toArray(new String[0]);
-            new AlertDialog.Builder(this).setTitle(channel.optString("title", fallbackTitle))
-                    .setItems(labels, (dialog, which) -> {
-                        String selected = labels[which];
-                        if ("اطلاعات کانال".equals(selected)) {
-                            String visibility = "public".equals(channel.optString("visibility", "private"))
-                                    ? "عمومی" : "خصوصی";
-                            String description = channel.optString("description", "");
-                            new AlertDialog.Builder(this).setTitle(channel.optString("title", fallbackTitle))
-                                    .setMessage("کانال " + visibility + "\\n\\n"
-                                            + (description.isEmpty() ? "بدون توضیحات" : description))
-                                    .setPositiveButton("باشه", null).show();
-                        } else if ("دیدن اعضا".equals(selected)) {
-                            showChannelMembers(channelId);
-                        } else if ("افزودن عضو از کاربران سوپابیس".equals(selected)) {
-                            showAddChannelMember(channelId);
-                        } else if ("ویرایش کانال".equals(selected)) {
-                            showEditChannel(channelId, channel);
-                        }
-                    }).setNegativeButton("بستن", null).show();
+            String roleQuery = "chat_members?select=role&chat_id=eq." + Uri.encode(channelId)
+                    + "&user_id=eq." + Uri.encode(session.userId) + "&limit=1";
+            VlaSupabaseClient.requestRest(roleQuery, "GET", null, session, membership -> {
+                String role = "";
+                try {
+                    JSONArray rows = new JSONArray(membership.data == null ? "[]" : membership.data);
+                    if (membership.success && rows.length() > 0) role = rows.getJSONObject(0).optString("role", "");
+                } catch (Exception ignored) { }
+                boolean manager = owner || "owner".equals(role) || "admin".equals(role);
+                java.util.ArrayList<String> actions = new java.util.ArrayList<>();
+                actions.add(isChannel ? "اطلاعات کانال" : "اطلاعات گروه");
+                actions.add(isChannel ? "دیدن اعضای کانال" : "دیدن اعضای گروه");
+                if (manager) actions.add(isChannel ? "افزودن عضو به کانال" : "افزودن عضو به گروه");
+                if (manager) actions.add(isChannel ? "ویرایش کانال" : "ویرایش گروه");
+                String[] labels = actions.toArray(new String[0]);
+                new AlertDialog.Builder(this).setTitle(channel.optString("title", fallbackTitle))
+                        .setItems(labels, (dialog, which) -> {
+                            String selected = labels[which];
+                            if (selected.startsWith("اطلاعات")) {
+                                String visibility = "public".equals(channel.optString("visibility", "private"))
+                                        ? "عمومی" : "خصوصی";
+                                String description = channel.optString("description", "");
+                                new AlertDialog.Builder(this).setTitle(channel.optString("title", fallbackTitle))
+                                        .setMessage((isChannel ? "کانال " : "گروه ") + visibility + "\\n\\n"
+                                                + (description.isEmpty() ? "بدون توضیحات" : description))
+                                        .setPositiveButton("باشه", null).show();
+                            } else if (selected.startsWith("دیدن اعضا")) {
+                                showChannelMembers(channelId);
+                            } else if (selected.startsWith("افزودن عضو")) {
+                                showAddChannelMember(channelId);
+                            } else if (selected.startsWith("ویرایش")) {
+                                if (isChannel) showEditChannel(channelId, channel);
+                                else showEditGroup(channelId, channel);
+                            }
+                        }).setNegativeButton("بستن", null).show();
+            });
         });
     }
 
@@ -650,6 +684,42 @@ public final class VlaChatActivity extends Activity {
                                     });
                                 }).setNegativeButton("بستن", null).show();
                     });
+                }).show();
+    }
+
+    private void showEditGroup(String chatId, JSONObject chat) {
+        EditText title = field("نام گروه");
+        title.setText(chat.optString("title", ""));
+        EditText description = field("توضیحات گروه");
+        description.setText(chat.optString("description", ""));
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(24, 12, 24, 4);
+        fields.addView(title);
+        fields.addView(description);
+        new AlertDialog.Builder(this).setTitle("ویرایش گروه")
+                .setView(fields).setNegativeButton("لغو", null)
+                .setPositiveButton("ذخیره", (dialog, which) -> {
+                    String name = title.getText().toString().trim();
+                    String about = description.getText().toString().trim();
+                    if (name.isEmpty() || name.length() > 100 || about.length() > 500) {
+                        toast("نام گروه یا توضیحات معتبر نیست");
+                        return;
+                    }
+                    try {
+                        JSONObject patch = new JSONObject();
+                        patch.put("title", name);
+                        patch.put("description", about);
+                        VlaSupabaseClient.requestRest("chats?id=eq." + Uri.encode(chatId)
+                                + "&chat_type=eq.group", "PATCH", patch, session, saved -> {
+                            if (saved.success) {
+                                toast("اطلاعات گروه ذخیره شد");
+                                openChat(chatId, name);
+                            } else toast("ویرایش گروه ناموفق بود: " + safe(saved.error));
+                        });
+                    } catch (Exception e) {
+                        toast("آماده‌سازی ویرایش گروه ناموفق بود");
+                    }
                 }).show();
     }
 
