@@ -13,6 +13,7 @@ public final class VlaGroupCallRoster {
     public interface Listener {
         void onMembers(List<String> ids);
         void onError(String error);
+        void onCallEnded();
     }
     private final Handler main = new Handler(Looper.getMainLooper());
     private final VlaSupabaseClient.Session session;
@@ -59,6 +60,33 @@ public final class VlaGroupCallRoster {
     }
 
     private void refresh() {
+        if (!active) return;
+        String callResource = "calls?select=status&id=eq." + Uri.encode(callId) + "&limit=1";
+        VlaSupabaseClient.requestRest(callResource, "GET", null, session, call -> {
+            if (!active) return;
+            if (call.success) {
+                try {
+                    JSONArray calls = new JSONArray(call.data);
+                    if (calls.length() == 0
+                            || "ended".equals(calls.getJSONObject(0).optString("status", ""))
+                            || "rejected".equals(calls.getJSONObject(0).optString("status", ""))) {
+                        active = false;
+                        main.removeCallbacks(tick);
+                        remove();
+                        listener.onCallEnded();
+                        return;
+                    }
+                } catch (Exception e) {
+                    listener.onError("Invalid group call status");
+                }
+            } else {
+                listener.onError(call.error);
+            }
+            refreshMembers();
+        });
+    }
+
+    private void refreshMembers() {
         if (!active) return;
         String resource = "call_participants?select=user_id&call_id=eq." + Uri.encode(callId);
         VlaSupabaseClient.requestRest(resource, "GET", null, session, r -> {
