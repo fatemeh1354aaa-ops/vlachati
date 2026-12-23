@@ -987,27 +987,32 @@ public final class VlaChatActivity extends Activity {
             toast("همین حالا در یک گفتگوی صوتی هستی.");
             return;
         }
-        if (android.os.Build.VERSION.SDK_INT >= 23
-                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 7310);
-            toast("برای شروع گفتگوی صوتی، اجازهٔ میکروفون را بده و دوباره روی دکمه بزن.");
-            return;
-        }
+        if (!ensureCallMediaPermission() || !prepareCallMedia()) return;
         trigger.setEnabled(false);
-        if (!prepareCallMedia()) {
-            trigger.setEnabled(true);
-            return;
-        }
+        String query = "calls?select=id&chat_id=eq." + Uri.encode(chatId)
+                + "&status=eq.accepted&order=started_at.desc&limit=1";
+        VlaSupabaseClient.requestRest(query, "GET", null, session, active -> {
+            if (!active.success) {
+                trigger.setEnabled(true);
+                releaseCallMedia();
+                toast("بررسی گفتگوی صوتی فعال ناموفق بود: " + safe(active.error));
+                return;
+            }
+            String activeCallId = null;
+            try {
+                JSONArray rows = new JSONArray(active.data);
+                if (rows.length() > 0) activeCallId = rows.getJSONObject(0).optString("id", null);
+            } catch (Exception ignored) { }
+            connectGroupVoiceCall(chatId, title, trigger, activeCallId);
+        });
+    }
+
+    private void connectGroupVoiceCall(String chatId, String title, Button trigger, String activeCallId) {
         try {
-            VlaSupabaseGroupCall.start(this, chatId, callPeerFactory, callAudioTrack,
-                    VlaIceServers.publicStunServers(), new VlaSupabaseGroupCall.Listener() {
-                @Override public void onJoined(String callId) {
-                    // Controls are shown after start() returns the call instance.
-                }
+            VlaSupabaseGroupCall.Listener listener = new VlaSupabaseGroupCall.Listener() {
+                @Override public void onJoined(String callId) { }
                 @Override public void onPeerState(String userId,
-                        org.webrtc.PeerConnection.IceConnectionState state) {
-                    // Connection state is reflected by the call controls; no user IDs are exposed here.
-                }
+                        org.webrtc.PeerConnection.IceConnectionState state) { }
                 @Override public void onError(String error) {
                     runOnUiThread(() -> toast("خطای گفتگوی صوتی: " + safe(error)));
                 }
@@ -1018,16 +1023,24 @@ public final class VlaChatActivity extends Activity {
                         toast("گفتگوی صوتی پایان یافت.");
                     });
                 }
-            }, result -> runOnUiThread(() -> {
+            };
+            VlaSupabaseClient.Callback<VlaSupabaseGroupCall> callback = result -> runOnUiThread(() -> {
                 trigger.setEnabled(true);
                 if (!result.success) {
                     releaseCallMedia();
-                    toast("شروع گفتگوی صوتی ناموفق بود: " + safe(result.error));
+                    toast("ورود به گفتگوی صوتی ناموفق بود: " + safe(result.error));
                 } else {
                     activeGroupCall = result.data;
                     showGroupCallControls(title);
                 }
-            }));
+            });
+            if (activeCallId == null || activeCallId.isEmpty()) {
+                VlaSupabaseGroupCall.start(this, chatId, callPeerFactory, callAudioTrack,
+                        VlaIceServers.publicStunServers(), listener, callback);
+            } else {
+                VlaSupabaseGroupCall.join(this, chatId, activeCallId, callPeerFactory,
+                        callAudioTrack, VlaIceServers.publicStunServers(), listener, callback);
+            }
         } catch (Exception e) {
             trigger.setEnabled(true);
             releaseCallMedia();
