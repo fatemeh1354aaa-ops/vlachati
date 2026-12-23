@@ -2,6 +2,11 @@ package org.telegram.ui;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.provider.ContactsContract;
+import android.telephony.PhoneNumberUtils;
 import android.net.Uri;
 import android.app.AlertDialog;
 import android.graphics.Color;
@@ -26,6 +31,8 @@ import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.util.LinkedHashMap;
+import java.util.Locale;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -66,6 +73,7 @@ public final class VlaChatActivity extends Activity {
         }
     };
     private static final int PICK_ATTACHMENT = 7301;
+    private static final int REQUEST_PHONE_CONTACTS = 7302;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -324,10 +332,119 @@ public final class VlaChatActivity extends Activity {
         Button searchUsers = button("جست‌وجوی کاربر");
         header.addView(searchUsers, wrapParams());
         searchUsers.setOnClickListener(v -> showContactSearch());
+        Button phoneContacts = button("پیدا کردن دوستان از مخاطبین گوشی");
+        content.addView(phoneContacts, marginParams());
+        phoneContacts.setOnClickListener(v -> requestPhoneContactsAccess());
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         content.addView(listContainer, new LinearLayout.LayoutParams(-1, 0, 1));
         loadSupabaseContacts();
+    }
+
+    private void requestPhoneContactsAccess() {
+        if (android.os.Build.VERSION.SDK_INT < 23
+                || checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+            showPhoneContacts();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("دسترسی به مخاطبین")
+                .setMessage("برای پیدا کردن دوستانی که در VlaChati حساب دارند، شماره‌ها فقط برای تطبیق امن بررسی می‌شوند. دفترچه تلفن ذخیره یا آپلود نمی‌شود.")
+                .setNegativeButton("فعلاً نه", null)
+                .setPositiveButton("اجازه دسترسی", (d, w) ->
+                        requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQUEST_PHONE_CONTACTS))
+                .show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_PHONE_CONTACTS) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                showPhoneContacts();
+            } else {
+                toast("بدون اجازهٔ مخاطبین نمی‌تونم دوستان گوشی رو پیدا کنم.");
+            }
+        }
+    }
+
+    private void showPhoneContacts() {
+        if (listContainer == null || session == null) return;
+        listContainer.removeAllViews();
+        listContainer.addView(text("در حال بررسی مخاطبین گوشی…", 15, DARK, false));
+        LinkedHashMap<String, String> localContacts = new LinkedHashMap<>();
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER},
+                    null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC");
+            if (cursor != null) {
+                int nameColumn = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                int numberColumn = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                while (cursor.moveToNext() && localContacts.size() < 300) {
+                    String name = nameColumn >= 0 ? cursor.getString(nameColumn) : "مخاطب";
+                    String raw = numberColumn >= 0 ? cursor.getString(numberColumn) : "";
+                    String normalized = normalizeContactPhone(raw);
+                    if (normalized != null) {
+                        localContacts.put(normalized, name == null || name.trim().isEmpty() ? "مخاطب" : name);
+                    }
+                }
+            }
+        } catch (SecurityException e) {
+            listContainer.removeAllViews();
+            listContainer.addView(text("دسترسی به مخاطبین داده نشده است.", 15, DARK, false));
+            return;
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        if (localContacts.isEmpty()) {
+            listContainer.removeAllViews();
+            listContainer.addView(text("شمارهٔ قابل‌استفاده‌ای در مخاطبین پیدا نشد.", 15, DARK, false));
+            return;
+        }
+        JSONArray numbers = new JSONArray();
+        for (String number : localContacts.keySet()) numbers.put(number);
+        VlaChatRepository.matchPhoneContacts(session, numbers, matched -> {
+            if (isFinishing() || listContainer == null) return;
+            listContainer.removeAllViews();
+            if (!matched.success) {
+                listContainer.addView(text("پیدا کردن کاربران ناموفق بود: " + safe(matched.error), 15, DARK, false));
+                return;
+            }
+            JSONArray users = matched.data;
+            if (users.length() == 0) {
+                listContainer.addView(text("هیچ‌کدام از مخاطبینت حساب قابل‌پیدا شدن در VlaChati ندارند.", 15, DARK, false));
+                return;
+            }
+            for (int i = 0; i < users.length(); i++) {
+                JSONObject user = users.optJSONObject(i);
+                if (user == null) continue;
+                String userId = user.optString("user_id", "");
+                String displayName = user.optString("display_name", "کاربر VlaChati");
+                String username = user.optString("username", "");
+                Button item = button(displayName + (username.isEmpty() ? "" : "  ·  @" + username));
+                item.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+                listContainer.addView(item, marginParams());
+                item.setOnClickListener(v -> VlaChatRepository.createDirectChat(session, userId, direct -> {
+                    if (direct.success) openChat(direct.data, displayName);
+                    else toast("شروع گفتگو ناموفق بود: " + safe(direct.error));
+                }));
+            }
+        });
+    }
+
+    private String normalizeContactPhone(String raw) {
+        if (raw == null) return null;
+        String value = raw.trim();
+        if (value.isEmpty()) return null;
+        value = value.replaceAll("[٠-٩]", "").replaceAll("[۰-۹]", "");
+        String normalized = PhoneNumberUtils.normalizeNumber(value);
+        if (normalized == null || normalized.length() < 7) return null;
+        if (normalized.startsWith("+")) return normalized;
+        if (normalized.startsWith("00")) return "+" + normalized.substring(2);
+        return PhoneNumberUtils.formatNumberToE164(normalized, Locale.getDefault().getCountry());
     }
 
     private void loadSupabaseContacts() {
