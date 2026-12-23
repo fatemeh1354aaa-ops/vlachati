@@ -314,6 +314,9 @@ public final class VlaSupabaseClient {
             connection.setRequestProperty("apikey", PUBLISHABLE_KEY);
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            if (endpoint.startsWith(REST_PATH)) {
+                connection.setRequestProperty("Prefer", "return=representation");
+            }
             connection.setRequestProperty("Authorization",
                     "Bearer " + (accessToken == null || accessToken.isEmpty()
                             ? PUBLISHABLE_KEY : accessToken));
