@@ -266,7 +266,7 @@ public class ApplicationLoader extends Application {
         }
 
         ApplicationLoader app = (ApplicationLoader) ApplicationLoader.applicationContext;
-        app.initPushServices();
+        // VlaChati uses Supabase for app notifications; do not register Telegram push tokens.
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("app initied");
         }
@@ -375,7 +375,7 @@ public class ApplicationLoader extends Application {
 
         applicationHandler = new Handler(applicationContext.getMainLooper());
 
-        AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
+        // VlaChati launcher uses Supabase; the legacy Telegram keep-alive push service is not started.
 
         LauncherIconController.tryFixLauncherIconIfNeeded();
         ProxyRotationController.init();
