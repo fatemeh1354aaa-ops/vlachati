@@ -1,6 +1,8 @@
 package org.telegram.ui;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -15,6 +17,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,6 +41,8 @@ public final class VlaChatActivity extends Activity {
     private VlaSupabaseClient.Session session;
     private String currentChatId;
     private String currentChatTitle;
+    private LinearLayout currentMessagesView;
+    private static final int PICK_ATTACHMENT = 7301;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -142,6 +149,9 @@ public final class VlaChatActivity extends Activity {
         Button refresh = button("به‌روزرسانی");
         header.addView(refresh, wrapParams());
         refresh.setOnClickListener(v -> loadChatsIntoView());
+        Button notifications = button("اعلان‌ها");
+        header.addView(notifications, wrapParams());
+        notifications.setOnClickListener(v -> showNotifications());
         Button group = button("گروه جدید");
         header.addView(group, wrapParams());
         group.setOnClickListener(v -> createGroupDialog());
@@ -233,6 +243,7 @@ public final class VlaChatActivity extends Activity {
         messages.setPadding(12, 8, 12, 8);
         scroll.addView(messages);
         content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        currentMessagesView = messages;
         loadMessages(messages);
 
         LinearLayout composer = new LinearLayout(this);
@@ -240,6 +251,9 @@ public final class VlaChatActivity extends Activity {
         composer.setPadding(8, 8, 8, 8);
         EditText input = field("پیام بنویس…");
         composer.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+        Button attach = button("فایل");
+        composer.addView(attach, wrapParams());
+        attach.setOnClickListener(v -> pickAttachment());
         Button send = button("ارسال");
         composer.addView(send, wrapParams());
         content.addView(composer);
@@ -288,6 +302,94 @@ public final class VlaChatActivity extends Activity {
                 target.addView(bubble, lp);
             }
         });
+    }
+
+
+    private void showNotifications() {
+        VlaChatRepository.loadNotifications(session, 50, result -> {
+            if (!result.success) {
+                toast("دریافت اعلان‌ها ناموفق بود: " + safe(result.error));
+                return;
+            }
+            JSONArray rows = result.data;
+            if (rows.length() == 0) {
+                new AlertDialog.Builder(this).setTitle("اعلان‌ها")
+                        .setMessage("اعلان جدیدی وجود ندارد.")
+                        .setPositiveButton("باشه", null).show();
+                return;
+            }
+            String[] labels = new String[rows.length()];
+            String[] ids = new String[rows.length()];
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) row = new JSONObject();
+                ids[i] = row.optString("id", "");
+                labels[i] = row.optString("notification_type", "اعلان")
+                        + (row.isNull("read_at") ? "  •  جدید" : "");
+            }
+            new AlertDialog.Builder(this).setTitle("اعلان‌ها")
+                    .setItems(labels, (dialog, which) -> {
+                        if (ids[which] != null && !ids[which].isEmpty()) {
+                            VlaChatRepository.markNotificationRead(session, ids[which], ignored -> { });
+                        }
+                    }).setPositiveButton("بستن", null).show();
+        });
+    }
+
+    private void pickAttachment() {
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(Intent.createChooser(intent, "انتخاب فایل"), PICK_ATTACHMENT);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_ATTACHMENT || resultCode != RESULT_OK || data == null
+                || data.getData() == null || currentChatId == null) return;
+        Uri uri = data.getData();
+        try (InputStream input = getContentResolver().openInputStream(uri);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            if (input == null) throw new Exception("فایل قابل خواندن نیست");
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (output.size() + count > 20 * 1024 * 1024) {
+                    throw new Exception("حداکثر حجم فایل ۲۰ مگابایت است");
+                }
+                output.write(buffer, 0, count);
+            }
+            String mime = getContentResolver().getType(uri);
+            if (mime == null) mime = "application/octet-stream";
+            String type = mime.startsWith("image/") ? "image"
+                    : mime.startsWith("video/") ? "video"
+                    : mime.startsWith("audio/") ? "audio" : "file";
+            String name = uri.getLastPathSegment();
+            VlaChatRepository.sendAttachment(session, currentChatId, output.toByteArray(),
+                    name == null ? "attachment" : name, mime, type, result -> {
+                        if (result.success) {
+                            toast("فایل در سوپابیس ارسال شد");
+                            if (currentMessagesView != null) loadMessages(currentMessagesView);
+                        } else {
+                            toast("ارسال فایل ناموفق بود: " + safe(result.error));
+                        }
+                    });
+        } catch (Exception e) {
+            toast("خواندن فایل ناموفق بود: " + safe(e.getMessage()));
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (session != null) VlaChatRepository.setPresence(session, true, ignored -> { });
+    }
+
+    @Override
+    protected void onStop() {
+        if (session != null) VlaChatRepository.setPresence(session, false, ignored -> { });
+        super.onStop();
     }
 
     private void buildBase() {
