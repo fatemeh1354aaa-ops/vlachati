@@ -834,7 +834,7 @@ public final class VlaChatActivity extends Activity {
             VlaSupabaseGroupCall.start(this, chatId, callPeerFactory, callAudioTrack,
                     VlaIceServers.publicStunServers(), new VlaSupabaseGroupCall.Listener() {
                 @Override public void onJoined(String callId) {
-                    runOnUiThread(() -> showGroupCallControls(title));
+                    // Controls are shown after start() returns the call instance.
                 }
                 @Override public void onPeerState(String userId,
                         org.webrtc.PeerConnection.IceConnectionState state) {
@@ -857,6 +857,7 @@ public final class VlaChatActivity extends Activity {
                     toast("شروع گفتگوی صوتی ناموفق بود: " + safe(result.error));
                 } else {
                     activeGroupCall = result.data;
+                    showGroupCallControls(title);
                 }
             }));
         } catch (Exception e) {
