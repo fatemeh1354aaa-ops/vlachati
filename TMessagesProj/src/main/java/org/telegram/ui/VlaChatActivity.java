@@ -32,6 +32,7 @@ public final class VlaChatActivity extends Activity {
 
     private LinearLayout root;
     private LinearLayout content;
+    private LinearLayout listContainer;
     private VlaSupabaseClient.Session session;
     private String currentChatId;
     private String currentChatTitle;
@@ -144,24 +145,28 @@ public final class VlaChatActivity extends Activity {
         Button group = button("گروه جدید");
         header.addView(group, wrapParams());
         group.setOnClickListener(v -> createGroupDialog());
+        listContainer = new LinearLayout(this);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+        content.addView(listContainer, new LinearLayout.LayoutParams(-1, 0, 1));
         loadChatsIntoView();
     }
 
     private void loadChatsIntoView() {
         if (session == null) return;
-        content.removeAllViews();
+        if (listContainer == null) return;
+        listContainer.removeAllViews();
         TextView loading = text("در حال دریافت گفتگوها…", 15, DARK, false);
-        content.addView(loading);
+        listContainer.addView(loading);
         VlaChatRepository.loadChats(session, result -> {
-            content.removeAllViews();
+            listContainer.removeAllViews();
             if (!result.success) {
-                content.addView(text("دریافت گفتگوها ناموفق بود: " + safe(result.error),
+                listContainer.addView(text("دریافت گفتگوها ناموفق بود: " + safe(result.error),
                         15, DARK, false));
                 return;
             }
             JSONArray chats = result.data;
             if (chats.length() == 0) {
-                content.addView(text("هنوز گفتگویی نداری. می‌تونی یک گروه جدید بسازی.",
+                listContainer.addView(text("هنوز گفتگویی نداری. می‌تونی یک گروه جدید بسازی.",
                         16, DARK, false));
                 return;
             }
@@ -176,7 +181,7 @@ public final class VlaChatActivity extends Activity {
                 final String chatTitle = title;
                 Button item = button(title + ("group".equals(type) ? "  ·  گروه" : "  ·  خصوصی"));
                 item.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-                content.addView(item, marginParams());
+                listContainer.addView(item, marginParams());
                 item.setOnClickListener(v -> openChat(chatId, chatTitle));
             }
         });
