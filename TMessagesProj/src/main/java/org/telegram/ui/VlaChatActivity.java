@@ -40,6 +40,7 @@ import org.telegram.messenger.VlaChatRepository;
 import org.telegram.messenger.VlaSupabaseClient;
 import org.telegram.messenger.VlaSupabaseChannels;
 import org.telegram.messenger.VlaSupabaseMessaging;
+import org.telegram.messenger.VlaSupabaseRealtime;
 
 /**
  * VlaChati's Supabase-backed launcher and basic chat client.
@@ -69,12 +70,14 @@ public final class VlaChatActivity extends Activity {
             if (session == null || currentChatId == null || currentMessagesView == null
                     || isFinishing()) return;
             loadMessages(currentMessagesView);
-            syncHandler.postDelayed(this, 4000);
+            syncHandler.postDelayed(this, realtimeConnected ? 30000 : 5000);
         }
     };
     private static final int PICK_ATTACHMENT = 7301;
     private static final int REQUEST_PHONE_CONTACTS = 7302;
     private boolean phoneContactsPermissionRequestedThisRun;
+    private VlaSupabaseRealtime messageRealtime;
+    private volatile boolean realtimeConnected;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -1171,15 +1174,48 @@ public final class VlaChatActivity extends Activity {
         }
     }
 
+    /**
+     * Subscribe to Supabase Realtime for message and attachment changes.
+     * A slower REST refresh remains as a recovery path for dropped connections.
+     */
     private void startMessageSync() {
         stopMessageSync();
         if (session != null && currentChatId != null) {
-            syncHandler.postDelayed(messageSyncTask, 4000);
+            final String subscribedChatId = currentChatId;
+            messageRealtime = new VlaSupabaseRealtime(session, subscribedChatId,
+                    new VlaSupabaseRealtime.Listener() {
+                        @Override
+                        public void onChange() {
+                            runOnUiThread(() -> {
+                                if (!isFinishing() && subscribedChatId.equals(currentChatId)
+                                        && currentMessagesView != null) {
+                                    loadMessages(currentMessagesView);
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onConnectionState(boolean connected) {
+                            runOnUiThread(() -> {
+                                if (subscribedChatId.equals(currentChatId)) {
+                                    realtimeConnected = connected;
+                                }
+                            });
+                        }
+                    });
+            messageRealtime.start();
+            // Initial catch-up, then periodic recovery if a WebSocket event is missed.
+            syncHandler.postDelayed(messageSyncTask, 5000);
         }
     }
 
     private void stopMessageSync() {
         syncHandler.removeCallbacks(messageSyncTask);
+        realtimeConnected = false;
+        if (messageRealtime != null) {
+            messageRealtime.stop();
+            messageRealtime = null;
+        }
     }
 
     private void showNotifications() {
