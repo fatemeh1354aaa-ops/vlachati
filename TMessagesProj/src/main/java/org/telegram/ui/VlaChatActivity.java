@@ -28,6 +28,7 @@ import org.json.JSONObject;
 import org.telegram.messenger.VlaChatRepository;
 import org.telegram.messenger.VlaSupabaseClient;
 import org.telegram.messenger.VlaSupabaseChannels;
+import org.telegram.messenger.VlaSupabaseMessaging;
 
 /**
  * VlaChati's Supabase-backed launcher and basic chat client.
@@ -44,6 +45,8 @@ public final class VlaChatActivity extends Activity {
     private VlaSupabaseClient.Session session;
     private String currentChatId;
     private String currentChatTitle;
+    private boolean currentIsChannel;
+    private boolean currentCanPost;
     private LinearLayout currentMessagesView;
     private ScrollView currentMessagesScroll;
     private String lastRenderedChatId;
@@ -217,7 +220,7 @@ public final class VlaChatActivity extends Activity {
                 if (title.isEmpty()) title = "group".equals(type) ? "گروه بدون نام" : "گفتگوی شخصی";
                 final String chatId = id;
                 final String chatTitle = title;
-                Button item = button(title + ("group".equals(type) ? "  ·  گروه" : "  ·  خصوصی"));
+                Button item = button(title + ("group".equals(type) ? "  ·  گروه" : ("channel".equals(type) ? "  ·  کانال" : "  ·  خصوصی")));
                 item.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
                 listContainer.addView(item, marginParams());
                 item.setOnClickListener(v -> openChat(chatId, chatTitle));
@@ -405,11 +408,39 @@ public final class VlaChatActivity extends Activity {
         lastRenderedChatId = null;
         lastRenderedMessagesSignature = null;
         currentChatTitle = title;
+        currentIsChannel = false;
+        currentCanPost = false;
         buildBase();
         LinearLayout header = addHeader(title);
         Button back = button("بازگشت");
         header.addView(back, wrapParams());
         back.setOnClickListener(v -> showChats());
+        Button channelInfo = button("اطلاعات کانال");
+        header.addView(channelInfo, wrapParams());
+        channelInfo.setVisibility(View.GONE);
+        channelInfo.setOnClickListener(v -> {
+            VlaSupabaseChannels.loadChannel(chatId, session, info -> {
+                if (!info.success) {
+                    toast("اطلاعات کانال دریافت نشد: " + safe(info.error));
+                    return;
+                }
+                JSONObject row = info.data;
+                String description = row.optString("description", "");
+                String visibility = "public".equals(row.optString("visibility", "private"))
+                        ? "عمومی" : "خصوصی";
+                new AlertDialog.Builder(this).setTitle(row.optString("title", title))
+                        .setMessage("نوع: کانال " + visibility + "\\n\\n"
+                                + (description.isEmpty() ? "بدون توضیحات" : description))
+                        .setPositiveButton("باشه", null).show();
+            });
+        });
+        VlaSupabaseChannels.loadChannel(chatId, session, channel -> {
+            if (channel.success && chatId.equals(currentChatId)) {
+                currentIsChannel = true;
+                currentCanPost = session.userId.equals(channel.data.optString("created_by", ""));
+                channelInfo.setVisibility(View.VISIBLE);
+            }
+        });
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout messages = new LinearLayout(this);
@@ -433,6 +464,13 @@ public final class VlaChatActivity extends Activity {
         Button send = button("ارسال");
         composer.addView(send, wrapParams());
         content.addView(composer);
+        VlaSupabaseChannels.loadChannel(chatId, session, channel -> {
+            if (channel.success && chatId.equals(currentChatId)) {
+                currentIsChannel = true;
+                currentCanPost = session.userId.equals(channel.data.optString("created_by", ""));
+                if (!currentCanPost) composer.setVisibility(View.GONE);
+            }
+        });
         send.setOnClickListener(v -> {
             String body = input.getText().toString();
             if (body.trim().isEmpty()) return;
@@ -493,6 +531,7 @@ public final class VlaChatActivity extends Activity {
                     }
                     String body = message.optString("body", "");
                     if (!message.isNull("deleted_for_everyone_at")) body = "این پیام حذف شده است";
+                    String messageType = message.optString("message_type", "text");
                     TextView bubble = text((mine ? "شما\\n" : "کاربر\\n") + body,
                             15, mine ? Color.WHITE : DARK, false);
                     bubble.setPadding(14, 10, 14, 10);
@@ -500,14 +539,60 @@ public final class VlaChatActivity extends Activity {
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     lp.gravity = mine ? Gravity.RIGHT : Gravity.LEFT;
-                    lp.setMargins(4, 5, 4, 5);
+                    lp.setMargins(4, 5, 4, 2);
                     target.addView(bubble, lp);
+                    if (!"text".equals(messageType) && !message.isNull("deleted_for_everyone_at")) {
+                        loadMessageAttachments(message.optString("id", ""), target, mine);
+                    }
                 }
             }
             lastRenderedChatId = requestedChatId;
             lastRenderedMessagesSignature = nextSignature;
             if (currentMessagesScroll != null) {
                 currentMessagesScroll.post(() -> currentMessagesScroll.fullScroll(View.FOCUS_DOWN));
+            }
+        });
+    }
+
+    private void loadMessageAttachments(String messageId, LinearLayout target, boolean mine) {
+        if (messageId == null || messageId.isEmpty()) return;
+        VlaChatRepository.loadAttachments(session, messageId, result -> {
+            if (!result.success || target != currentMessagesView) return;
+            JSONArray files = result.data;
+            for (int i = 0; i < files.length(); i++) {
+                JSONObject file = files.optJSONObject(i);
+                if (file == null) continue;
+                String objectPath = file.optString("object_path", "");
+                String fileName = file.optString("file_name", "رسانه");
+                String mediaType = file.optString("media_type", "file");
+                if (objectPath.isEmpty()) continue;
+                Button open = button(("image".equals(mediaType) ? "🖼 " :
+                        "video".equals(mediaType) ? "▶ " :
+                        "audio".equals(mediaType) ? "♫ " : "📎 ") + fileName + " · مشاهده");
+                open.setTextColor(mine ? Color.WHITE : PURPLE);
+                open.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                        mine ? Color.rgb(91, 40, 190) : Color.WHITE));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.gravity = mine ? Gravity.RIGHT : Gravity.LEFT;
+                lp.setMargins(4, 0, 4, 8);
+                target.addView(open, lp);
+                open.setOnClickListener(v -> {
+                    open.setEnabled(false);
+                    VlaSupabaseMessaging.getMediaUrl(objectPath, session, url -> {
+                        open.setEnabled(true);
+                        if (!url.success || url.data == null) {
+                            toast("دریافت رسانه ناموفق بود: " + safe(url.error));
+                            return;
+                        }
+                        try {
+                            Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url.data));
+                            startActivity(view);
+                        } catch (Exception e) {
+                            toast("برنامه‌ای برای بازکردن این فایل پیدا نشد.");
+                        }
+                    });
+                });
             }
         });
     }
