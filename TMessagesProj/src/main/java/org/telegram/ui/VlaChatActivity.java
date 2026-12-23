@@ -882,8 +882,12 @@ public final class VlaChatActivity extends Activity {
             @Override public void onEnded() {
                 runOnUiThread(() -> {
                     dismissCallDialog();
+                    activeDirectCall = null;
                     releaseCallMedia();
                     toast("تماس پایان یافت.");
+                    if (currentChatId != null && !isFinishing()) {
+                        watchDirectIncomingCalls(currentChatId, currentChatTitle);
+                    }
                 });
             }
         };
