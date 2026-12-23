@@ -1,0 +1,375 @@
+package org.telegram.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.VlaChatRepository;
+import org.telegram.messenger.VlaSupabaseClient;
+
+/**
+ * VlaChati's Supabase-backed launcher and basic chat client.
+ * Telegram's legacy conversation screens are no longer the launcher path.
+ */
+public final class VlaChatActivity extends Activity {
+    private static final int PURPLE = Color.rgb(124, 58, 237);
+    private static final int DARK = Color.rgb(36, 24, 61);
+    private static final int BG = Color.rgb(248, 246, 252);
+
+    private LinearLayout root;
+    private LinearLayout content;
+    private VlaSupabaseClient.Session session;
+    private String currentChatId;
+    private String currentChatTitle;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(PURPLE);
+        getWindow().setNavigationBarColor(Color.WHITE);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        showMessage("در حال اتصال امن به سوپابیس…");
+        VlaSupabaseClient.Result<VlaSupabaseClient.Session> saved =
+                VlaSupabaseClient.restoreSession(this);
+        if (saved.success) {
+            VlaSupabaseClient.refreshSession(this, refreshed -> {
+                if (refreshed.success) {
+                    onSessionReady(refreshed.data);
+                } else {
+                    startAnonymousSession();
+                }
+            });
+        } else {
+            startAnonymousSession();
+        }
+    }
+
+    private void startAnonymousSession() {
+        VlaSupabaseClient.signInAnonymously(this, result -> {
+            if (!result.success) {
+                showMessage("اتصال به سوپابیس انجام نشد: " + safe(result.error));
+                return;
+            }
+            onSessionReady(result.data);
+        });
+    }
+
+    private void onSessionReady(VlaSupabaseClient.Session value) {
+        session = value;
+        VlaChatRepository.loadMyProfile(session, profile -> {
+            if (profile.success) {
+                showChats();
+            } else if (profile.statusCode == 404) {
+                showOnboarding();
+            } else {
+                showMessage("خطا در دریافت پروفایل: " + safe(profile.error));
+            }
+        });
+    }
+
+    private void showMessage(String message) {
+        buildBase();
+        TextView text = text(message, 17, DARK, false);
+        text.setGravity(Gravity.CENTER);
+        content.addView(text, new LinearLayout.LayoutParams(-1, -1));
+    }
+
+    private void showOnboarding() {
+        buildBase();
+        addHeader("ساخت حساب VlaChati");
+        addText("نام نمایشی");
+        EditText name = field("نامی که دیگران می‌بینند");
+        content.addView(name);
+        addText("بیوگرافی (اختیاری)");
+        EditText bio = field("چند کلمه درباره خودت");
+        content.addView(bio);
+        addText("کد کشور");
+        EditText country = field("+98");
+        country.setText("+98");
+        country.setInputType(InputType.TYPE_CLASS_PHONE);
+        content.addView(country);
+        addText("شماره تلفن");
+        EditText phone = field("بدون صفر ابتدایی");
+        phone.setInputType(InputType.TYPE_CLASS_PHONE);
+        content.addView(phone);
+        Button save = button("ادامه");
+        content.addView(save, marginParams());
+        save.setOnClickListener(v -> {
+            String dial = country.getText().toString().trim().replace(" ", "");
+            String digits = phone.getText().toString().replaceAll("[^0-9]", "");
+            if (!dial.startsWith("+")) {
+                toast("کد کشور باید با + شروع شود");
+                return;
+            }
+            String e164 = dial + digits;
+            save.setEnabled(false);
+            VlaSupabaseClient.saveOnboardingProfile(
+                    name.getText().toString(),
+                    bio.getText().toString(),
+                    e164,
+                    session,
+                    result -> {
+                        save.setEnabled(true);
+                        if (result.success) {
+                            showChats();
+                        } else {
+                            toast("ذخیره پروفایل ناموفق بود: " + safe(result.error));
+                        }
+                    });
+        });
+        addText("حساب بدون پیامک، رمز یا ایمیل ساخته می‌شود. شماره تلفن به‌صورت خصوصی ذخیره می‌شود.");
+    }
+
+    private void showChats() {
+        currentChatId = null;
+        buildBase();
+        LinearLayout header = addHeader("VlaChati");
+        Button refresh = button("به‌روزرسانی");
+        header.addView(refresh, wrapParams());
+        refresh.setOnClickListener(v -> loadChatsIntoView());
+        Button group = button("گروه جدید");
+        header.addView(group, wrapParams());
+        group.setOnClickListener(v -> createGroupDialog());
+        loadChatsIntoView();
+    }
+
+    private void loadChatsIntoView() {
+        if (session == null) return;
+        content.removeAllViews();
+        TextView loading = text("در حال دریافت گفتگوها…", 15, DARK, false);
+        content.addView(loading);
+        VlaChatRepository.loadChats(session, result -> {
+            content.removeAllViews();
+            if (!result.success) {
+                content.addView(text("دریافت گفتگوها ناموفق بود: " + safe(result.error),
+                        15, DARK, false));
+                return;
+            }
+            JSONArray chats = result.data;
+            if (chats.length() == 0) {
+                content.addView(text("هنوز گفتگویی نداری. می‌تونی یک گروه جدید بسازی.",
+                        16, DARK, false));
+                return;
+            }
+            for (int i = 0; i < chats.length(); i++) {
+                JSONObject chat = chats.optJSONObject(i);
+                if (chat == null) continue;
+                String id = chat.optString("id", "");
+                String type = chat.optString("chat_type", "direct");
+                String title = chat.optString("title", "");
+                if (title.isEmpty()) title = "group".equals(type) ? "گروه بدون نام" : "گفتگوی شخصی";
+                final String chatId = id;
+                final String chatTitle = title;
+                Button item = button(title + ("group".equals(type) ? "  ·  گروه" : "  ·  خصوصی"));
+                item.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+                content.addView(item, marginParams());
+                item.setOnClickListener(v -> openChat(chatId, chatTitle));
+            }
+        });
+    }
+
+    private void createGroupDialog() {
+        EditText title = field("نام گروه");
+        EditText description = field("توضیحات (اختیاری)");
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(24, 12, 24, 4);
+        fields.addView(title);
+        fields.addView(description);
+        new AlertDialog.Builder(this)
+                .setTitle("ساخت گروه")
+                .setView(fields)
+                .setNegativeButton("لغو", null)
+                .setPositiveButton("ساخت", (dialog, which) -> {
+                    String groupName = title.getText().toString().trim();
+                    if (groupName.isEmpty()) {
+                        toast("نام گروه را وارد کن");
+                        return;
+                    }
+                    VlaChatRepository.createGroup(session, groupName,
+                            description.getText().toString(), result -> {
+                                if (result.success) {
+                                    toast("گروه ساخته شد");
+                                    loadChatsIntoView();
+                                } else {
+                                    toast("ساخت گروه ناموفق بود: " + safe(result.error));
+                                }
+                            });
+                }).show();
+    }
+
+    private void openChat(String chatId, String title) {
+        if (chatId == null || chatId.isEmpty()) return;
+        currentChatId = chatId;
+        currentChatTitle = title;
+        buildBase();
+        LinearLayout header = addHeader(title);
+        Button back = button("بازگشت");
+        header.addView(back, wrapParams());
+        back.setOnClickListener(v -> showChats());
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout messages = new LinearLayout(this);
+        messages.setOrientation(LinearLayout.VERTICAL);
+        messages.setPadding(12, 8, 12, 8);
+        scroll.addView(messages);
+        content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        loadMessages(messages);
+
+        LinearLayout composer = new LinearLayout(this);
+        composer.setGravity(Gravity.CENTER_VERTICAL);
+        composer.setPadding(8, 8, 8, 8);
+        EditText input = field("پیام بنویس…");
+        composer.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+        Button send = button("ارسال");
+        composer.addView(send, wrapParams());
+        content.addView(composer);
+        send.setOnClickListener(v -> {
+            String body = input.getText().toString();
+            if (body.trim().isEmpty()) return;
+            send.setEnabled(false);
+            VlaChatRepository.sendTextMessage(session, chatId, body, result -> {
+                send.setEnabled(true);
+                if (result.success) {
+                    input.setText("");
+                    loadMessages(messages);
+                } else {
+                    toast("ارسال پیام ناموفق بود: " + safe(result.error));
+                }
+            });
+        });
+    }
+
+    private void loadMessages(LinearLayout target) {
+        VlaChatRepository.loadMessages(session, currentChatId, 100, result -> {
+            target.removeAllViews();
+            if (!result.success) {
+                target.addView(text("دریافت پیام‌ها ناموفق بود: " + safe(result.error),
+                        14, DARK, false));
+                return;
+            }
+            JSONArray rows = result.data;
+            if (rows.length() == 0) {
+                target.addView(text("هنوز پیامی در این گفتگو نیست.", 14, DARK, false));
+                return;
+            }
+            for (int i = rows.length() - 1; i >= 0; i--) {
+                JSONObject message = rows.optJSONObject(i);
+                if (message == null) continue;
+                boolean mine = session.userId.equals(message.optString("sender_id", ""));
+                String body = message.optString("body", "");
+                TextView bubble = text((mine ? "شما\n" : "کاربر\n") + body,
+                        15, mine ? Color.WHITE : DARK, false);
+                bubble.setPadding(14, 10, 14, 10);
+                bubble.setBackgroundColor(mine ? PURPLE : Color.WHITE);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.gravity = mine ? Gravity.RIGHT : Gravity.LEFT;
+                lp.setMargins(4, 5, 4, 5);
+                target.addView(bubble, lp);
+            }
+        });
+    }
+
+    private void buildBase() {
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(16, 12, 16, 16);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(root);
+    }
+
+    private LinearLayout addHeader(String title) {
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(4, 8, 4, 14);
+        TextView label = text(title, 21, PURPLE, true);
+        header.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        content.addView(header);
+        return header;
+    }
+
+    private void addText(String value) {
+        TextView label = text(value, 14, DARK, false);
+        label.setPadding(2, 12, 2, 4);
+        content.addView(label);
+    }
+
+    private EditText field(String hint) {
+        EditText edit = new EditText(this);
+        edit.setSingleLine(false);
+        edit.setHint(hint);
+        edit.setTextSize(15);
+        edit.setTextColor(DARK);
+        edit.setHintTextColor(Color.GRAY);
+        edit.setPadding(12, 10, 12, 10);
+        edit.setBackgroundColor(Color.WHITE);
+        return edit;
+    }
+
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        return view;
+    }
+
+    private Button button(String value) {
+        Button button = new Button(this);
+        button.setText(value);
+        button.setTextColor(Color.WHITE);
+        button.setAllCaps(false);
+        button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(PURPLE));
+        return button;
+    }
+
+    private LinearLayout.LayoutParams marginParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, 6, 0, 6);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams wrapParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(4, 0, 4, 0);
+        return lp;
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private String safe(String value) {
+        return value == null || value.isEmpty() ? "خطای نامشخص" : value;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (currentChatId != null) {
+            showChats();
+        } else {
+            super.onBackPressed();
+        }
+    }
+}
