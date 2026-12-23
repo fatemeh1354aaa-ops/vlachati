@@ -188,6 +188,21 @@ public final class VlaSupabaseChannels {
         }
     }
 
+    /** Leave a group or channel; RLS permits users to remove only their own membership. */
+    public static void leaveChat(String chatId, VlaSupabaseClient.Session session,
+            Callback<Boolean> callback) {
+        if (!isUuid(chatId) || !validSession(session)) {
+            fail(callback, "شناسه گفتگو یا نشست کاربر نامعتبر است.", 400);
+            return;
+        }
+        String resource = "chat_members?chat_id=eq." + Uri.encode(chatId)
+                + "&user_id=eq." + Uri.encode(session.userId);
+        VlaSupabaseClient.requestRest(resource, "DELETE", null, session, result -> {
+            if (result.success) ok(callback, Boolean.TRUE, result.statusCode);
+            else fail(callback, result.error, result.statusCode);
+        });
+    }
+
     /** Search public profile fields only; phone numbers are never returned. */
     public static void searchProfiles(String searchText, int limit,
             VlaSupabaseClient.Session session, Callback<JSONArray> callback) {
