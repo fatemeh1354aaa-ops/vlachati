@@ -17,8 +17,8 @@ public final class VlaSupabaseDirectCall {
 
     private final VlaSupabaseClient.Session session;
     private final String chatId;
-    private final org.webrtc.PeerConnectionFactory factory;
-    private final org.webrtc.AudioTrack audio;
+    private org.webrtc.PeerConnectionFactory factory;
+    private org.webrtc.AudioTrack audio;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final VlaCallSignaling signaling;
@@ -39,6 +39,12 @@ public final class VlaSupabaseDirectCall {
         this.audio = audio;
         this.listener = listener;
         this.signaling = new VlaCallSignaling(session);
+    }
+
+    public void configureMedia(org.webrtc.PeerConnectionFactory peerFactory,
+            org.webrtc.AudioTrack localAudio) {
+        this.factory = peerFactory;
+        this.audio = localAudio;
     }
 
     public void watchIncoming() {
@@ -76,7 +82,7 @@ public final class VlaSupabaseDirectCall {
     }
 
     public void startOutgoing(String remoteUserId, VlaSupabaseClient.Callback<String> callback) {
-        if (active || !isUuid(remoteUserId) || !isUuid(chatId)) {
+        if (active || factory == null || audio == null || !isUuid(remoteUserId) || !isUuid(chatId)) {
             fail(callback, "گفتگوی مستقیم یا مخاطب معتبر نیست.");
             return;
         }
@@ -114,7 +120,7 @@ public final class VlaSupabaseDirectCall {
 
     public void accept(String incomingCallId, String callerId,
             VlaSupabaseClient.Callback<Boolean> callback) {
-        if (active || !isUuid(incomingCallId) || !isUuid(callerId)) {
+        if (active || factory == null || audio == null || !isUuid(incomingCallId) || !isUuid(callerId)) {
             if (callback != null) callback.onComplete(
                     VlaSupabaseClient.Result.<Boolean>fail("تماس ورودی معتبر نیست.", 400));
             return;
