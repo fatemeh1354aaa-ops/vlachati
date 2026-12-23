@@ -1,5 +1,7 @@
 package org.telegram.ui;
 
+// Build trigger: include the latest Supabase cleanup integration in this APK.
+
 import android.app.Activity;
 import android.content.Intent;
 import android.Manifest;
