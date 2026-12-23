@@ -190,6 +190,9 @@ public final class VlaChatActivity extends Activity {
         Button browseChannels = button("کانال‌ها");
         header.addView(browseChannels, wrapParams());
         browseChannels.setOnClickListener(v -> showChannelsDirectory(""));
+        Button contacts = button("مخاطبین");
+        header.addView(contacts, wrapParams());
+        contacts.setOnClickListener(v -> showContacts());
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         content.addView(listContainer, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -304,6 +307,157 @@ public final class VlaChatActivity extends Activity {
                                 }
                             });
                 }).show();
+    }
+
+
+    /** Supabase-only contacts directory. Phone-book/MTProto contacts are not mixed in. */
+    private void showContacts() {
+        stopMessageSync();
+        currentMessagesView = null;
+        currentMessagesScroll = null;
+        currentChatId = null;
+        buildBase();
+        LinearLayout header = addHeader("مخاطبین سوپابیس");
+        Button back = button("بازگشت");
+        header.addView(back, wrapParams());
+        back.setOnClickListener(v -> showChats());
+        Button searchUsers = button("جست‌وجوی کاربر");
+        header.addView(searchUsers, wrapParams());
+        searchUsers.setOnClickListener(v -> showContactSearch());
+        listContainer = new LinearLayout(this);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+        content.addView(listContainer, new LinearLayout.LayoutParams(-1, 0, 1));
+        loadSupabaseContacts();
+    }
+
+    private void loadSupabaseContacts() {
+        if (session == null || listContainer == null) return;
+        listContainer.removeAllViews();
+        listContainer.addView(text("در حال دریافت مخاطبین…", 15, DARK, false));
+        VlaChatRepository.loadContacts(session, result -> {
+            if (listContainer == null || isFinishing()) return;
+            listContainer.removeAllViews();
+            if (!result.success) {
+                listContainer.addView(text("دریافت مخاطبین ناموفق بود: " + safe(result.error),
+                        15, DARK, false));
+                return;
+            }
+            JSONArray rows = result.data;
+            if (rows.length() == 0) {
+                listContainer.addView(text("هنوز مخاطبی ذخیره نکردی. از جست‌وجوی کاربر می‌تونی مخاطب اضافه کنی.",
+                        15, DARK, false));
+                return;
+            }
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                String userId = row.optString("contact_user_id", "");
+                if (userId.isEmpty()) continue;
+                String profileQuery = "profiles?select=id,username,display_name,bio,avatar_url&id=eq."
+                        + Uri.encode(userId) + "&limit=1";
+                VlaSupabaseClient.requestRest(profileQuery, "GET", null, session, profileResult -> {
+                    if (listContainer == null || !profileResult.success) return;
+                    try {
+                        JSONArray profiles = new JSONArray(profileResult.data == null ? "[]" : profileResult.data);
+                        if (profiles.length() == 0) return;
+                        JSONObject profile = profiles.getJSONObject(0);
+                        String name = profile.optString("display_name", "");
+                        if (name.isEmpty()) name = profile.optString("username", "کاربر سوپابیس");
+                        final String displayName = name;
+                        Button item = button(displayName + "  ·  @" + profile.optString("username", ""));
+                        item.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+                        listContainer.addView(item, marginParams());
+                        item.setOnClickListener(v -> VlaChatRepository.createDirectChat(session, userId,
+                                direct -> {
+                                    if (direct.success) openChat(direct.data, displayName);
+                                    else toast("شروع گفتگو ناموفق بود: " + safe(direct.error));
+                                }));
+                        item.setOnLongClickListener(v -> {
+                            new AlertDialog.Builder(this).setTitle("حذف مخاطب")
+                                    .setMessage("این کاربر از فهرست مخاطبین حذف شود؟")
+                                    .setNegativeButton("لغو", null)
+                                    .setPositiveButton("حذف", (d, w) ->
+                                            VlaChatRepository.removeContact(session, userId, removed -> {
+                                                if (removed.success) {
+                                                    toast("مخاطب حذف شد");
+                                                    loadSupabaseContacts();
+                                                } else toast("حذف مخاطب ناموفق بود: " + safe(removed.error));
+                                            })).show();
+                            return true;
+                        });
+                    } catch (Exception ignored) { }
+                });
+            }
+        });
+    }
+
+    private void showContactSearch() {
+        EditText search = field("نام نمایشی یا نام کاربری");
+        LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(results);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(search);
+        panel.addView(scroll, new LinearLayout.LayoutParams(-1, dp(280)));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("جست‌وجوی کاربران سوپابیس")
+                .setView(panel)
+                .setNegativeButton("بستن", null)
+                .create();
+        search.setSingleLine(true);
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            private Runnable pending;
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                results.removeAllViews();
+                String term = s == null ? "" : s.toString().trim();
+                if (term.length() < 2) {
+                    results.addView(text("برای جست‌وجو حداقل دو نویسه وارد کن.", 14, DARK, false));
+                    return;
+                }
+                VlaSupabaseChannels.searchProfiles(term, 30, session, found -> {
+                    if (!dialog.isShowing() || !term.equals(search.getText().toString().trim())) return;
+                    results.removeAllViews();
+                    if (!found.success) {
+                        results.addView(text("جست‌وجو ناموفق بود: " + safe(found.error), 14, DARK, false));
+                        return;
+                    }
+                    if (found.data.length() == 0) {
+                        results.addView(text("کاربری پیدا نشد.", 14, DARK, false));
+                        return;
+                    }
+                    for (int i = 0; i < found.data.length(); i++) {
+                        JSONObject profile = found.data.optJSONObject(i);
+                        if (profile == null) continue;
+                        String id = profile.optString("id", "");
+                        String name = profile.optString("display_name", "");
+                        if (name.isEmpty()) name = profile.optString("username", "کاربر");
+                        String username = profile.optString("username", "");
+                        final String displayName = name;
+                        Button user = button(name + (username.isEmpty() ? "" : "  ·  @" + username));
+                        user.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+                        results.addView(user, marginParams());
+                        user.setOnClickListener(v -> new AlertDialog.Builder(this)
+                                .setTitle(displayName)
+                                .setMessage("این کاربر به مخاطبینت اضافه شود؟")
+                                .setNegativeButton("لغو", null)
+                                .setPositiveButton("افزودن", (d, w) ->
+                                        VlaChatRepository.addContact(session, id, added -> {
+                                            if (added.success) {
+                                                toast("مخاطب اضافه شد");
+                                                dialog.dismiss();
+                                                showContacts();
+                                            } else toast("افزودن مخاطب ناموفق بود: " + safe(added.error));
+                                        })).show());
+                    }
+                });
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+        dialog.show();
     }
 
     private void showChannelsDirectory(String initialQuery) {
