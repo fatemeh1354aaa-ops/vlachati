@@ -1,0 +1,89 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+type Attachment = { bucket_id: string; object_path: string };
+type ExpiringMessage = {
+  id: string;
+  message_type: string;
+  message_attachments?: Attachment[] | null;
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+Deno.serve(async (req: Request) => {
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  const url = Deno.env.get("SUPABASE_URL");
+  const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
+  const secretKey = secretKeys.default;
+  if (!url || !secretKey || req.headers.get("apikey") !== secretKey) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+
+  const supabase = createClient(url, secretKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  const rules = [
+    { type: "video", days: 3 },
+    { type: "image", days: 4 },
+    { type: "audio", days: 4 }, // Voice messages are stored as audio.
+    { type: "text", days: 4 },
+  ];
+
+  const totals: Record<string, number> = {};
+  try {
+    for (const rule of rules) {
+      const cutoff = new Date(Date.now() - rule.days * 24 * 60 * 60 * 1000).toISOString();
+      let deleted = 0;
+
+      while (true) {
+        const { data, error } = await supabase
+          .from("messages")
+          .select("id,message_type,message_attachments(bucket_id,object_path)")
+          .eq("message_type", rule.type)
+          .lt("created_at", cutoff)
+          .order("created_at", { ascending: true })
+          .limit(500);
+
+        if (error) throw new Error(`Could not load expired ${rule.type} messages: ${error.message}`);
+        const rows = (data ?? []) as ExpiringMessage[];
+        if (rows.length === 0) break;
+
+        const byBucket = new Map<string, Set<string>>();
+        for (const row of rows) {
+          for (const attachment of row.message_attachments ?? []) {
+            if (!attachment.bucket_id || !attachment.object_path) continue;
+            if (!byBucket.has(attachment.bucket_id)) byBucket.set(attachment.bucket_id, new Set());
+            byBucket.get(attachment.bucket_id)!.add(attachment.object_path);
+          }
+        }
+
+        // Storage objects must be removed through the Storage API, not SQL.
+        for (const [bucket, pathsSet] of byBucket) {
+          const paths = [...pathsSet];
+          for (let i = 0; i < paths.length; i += 1000) {
+            const { error: storageError } = await supabase.storage.from(bucket).remove(paths.slice(i, i + 1000));
+            if (storageError) throw new Error(`Could not remove expired files from ${bucket}: ${storageError.message}`);
+          }
+        }
+
+        const ids = rows.map((row) => row.id);
+        const { error: deleteError } = await supabase.from("messages").delete().in("id", ids);
+        if (deleteError) throw new Error(`Could not delete expired ${rule.type} messages: ${deleteError.message}`);
+
+        deleted += ids.length;
+        if (rows.length < 500) break;
+      }
+      totals[rule.type] = deleted;
+    }
+
+    return json({ success: true, deleted_messages: totals });
+  } catch (error) {
+    console.error("Expired chat content cleanup failed:", error);
+    return json({ success: false, error: String(error) }, 500);
+  }
+});
