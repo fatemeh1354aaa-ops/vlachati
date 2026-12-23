@@ -5311,6 +5311,8 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void createBotButton() {
+        // VlaChati: Telegram bot launcher is not part of this app.
+        return;
         if (botButton != null) {
             return;
         }
