@@ -119,6 +119,22 @@ public final class VlaSupabaseClient {
         }
     }
 
+    /**
+     * Create a Supabase anonymous session. No phone, email, password or OTP is
+     * sent; Supabase creates a stable guest user id for this installation.
+     * Anonymous sign-ins must be enabled in the Supabase project.
+     */
+    public static void signInAnonymously(Context context, Callback<Session> callback) {
+        JSONObject body = new JSONObject();
+        try {
+            body.put("data", new JSONObject());
+        } catch (Exception e) {
+            deliver(callback, Result.<Session>fail(e.getMessage(), 0));
+            return;
+        }
+        authRequest(context, "signup", body, true, callback);
+    }
+
     /** Create an account. If email confirmation is enabled, success may not include a session. */
     public static void signUp(Context context, String email, String password, Callback<Session> callback) {
         JSONObject body = new JSONObject();
@@ -235,6 +251,73 @@ public final class VlaSupabaseClient {
         });
     }
 
+    /**
+     * Save the onboarding profile for the current anonymous Supabase user.
+     * Phone numbers are stored in private_profiles and are private by default.
+     * The caller must pass an E.164 number such as +491234567890.
+     */
+    public static void saveOnboardingProfile(
+            String displayName,
+            String bio,
+            String phoneE164,
+            Session session,
+            Callback<Boolean> callback
+    ) {
+        if (session == null || session.userId.isEmpty()) {
+            deliver(callback, Result.<Boolean>fail("Guest session is missing.", 401));
+            return;
+        }
+        String cleanName = displayName == null ? "" : displayName.trim();
+        String cleanBio = bio == null ? "" : bio.trim();
+        String cleanPhone = phoneE164 == null ? "" : phoneE164.trim();
+        if (cleanName.isEmpty() || cleanName.length() > 50) {
+            deliver(callback, Result.<Boolean>fail("Display name must be between 1 and 50 characters.", 400));
+            return;
+        }
+        if (!cleanPhone.matches("^\\+[1-9][0-9]{7,14}$")) {
+            deliver(callback, Result.<Boolean>fail("Enter a valid international phone number.", 400));
+            return;
+        }
+
+        // A random suffix avoids collisions without exposing the phone as a username.
+        String suffix = session.userId.replace("-", "");
+        String username = "vc_" + suffix.substring(0, Math.min(20, suffix.length())).toLowerCase();
+        JSONObject profile = new JSONObject();
+        try {
+            profile.put("id", session.userId);
+            profile.put("username", username);
+            profile.put("display_name", cleanName);
+            profile.put("bio", cleanBio);
+        } catch (Exception e) {
+            deliver(callback, Result.<Boolean>fail(e.getMessage(), 0));
+            return;
+        }
+
+        requestRest("profiles?on_conflict=id", "POST", profile, session, profileResult -> {
+            if (!profileResult.success) {
+                deliver(callback, Result.<Boolean>fail(profileResult.error, profileResult.statusCode));
+                return;
+            }
+            JSONObject privateProfile = new JSONObject();
+            try {
+                privateProfile.put("user_id", session.userId);
+                privateProfile.put("phone_e164", cleanPhone);
+                privateProfile.put("phone_visibility", "private");
+            } catch (Exception e) {
+                deliver(callback, Result.<Boolean>fail(e.getMessage(), 0));
+                return;
+            }
+            requestRest("private_profiles?on_conflict=user_id", "POST",
+                    privateProfile, session, phoneResult -> {
+                        if (phoneResult.success) {
+                            deliver(callback, Result.ok(Boolean.TRUE, phoneResult.statusCode));
+                        } else {
+                            deliver(callback, Result.<Boolean>fail(phoneResult.error, phoneResult.statusCode));
+                        }
+                    });
+        });
+    }
+
     private static void authRequest(
             Context context,
             String endpoint,
@@ -315,7 +398,7 @@ public final class VlaSupabaseClient {
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             if (endpoint.startsWith(REST_PATH)) {
-                connection.setRequestProperty("Prefer", "return=representation");
+                connection.setRequestProperty("Prefer", endpoint.contains("on_conflict=")\n                        ? "resolution=merge-duplicates,return=representation"\n                        : "return=representation");
             }
             connection.setRequestProperty("Authorization",
                     "Bearer " + (accessToken == null || accessToken.isEmpty()
