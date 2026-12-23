@@ -7751,6 +7751,17 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     protected void performSendMessageRequestMulti(final TLObject request, final ArrayList<MessageObject> msgObjs, final ArrayList<String> originalPaths, final ArrayList<Object> parentObjects, DelayedMessage delayedMessage, boolean scheduled) {
+        if (isSupabaseOnlyMessagingEnabled()
+                && (request instanceof TLRPC.TL_messages_sendMultiMedia
+                || request instanceof TLRPC.TL_messages_sendMedia)) {
+            for (MessageObject messageObject : msgObjs) {
+                getMessagesStorage().markMessageAsSendError(messageObject.messageOwner, scheduled ? 1 : 0);
+                messageObject.messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
+                getNotificationCenter().postNotificationName(NotificationCenter.messageSendError, messageObject.getId());
+                processSentMessage(messageObject.getId());
+            }
+            return;
+        }
         for (int a = 0, size = msgObjs.size(); a < size; a++) {
             putToSendingMessages(msgObjs.get(a).messageOwner, scheduled);
         }
@@ -8090,6 +8101,17 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     protected void performSendMessageRequest(final TLObject req, final MessageObject msgObj, final String originalPath, DelayedMessage parentMessage, boolean check, DelayedMessage delayedMessage, Object parentObject, HashMap<String, String> params, boolean scheduled) {
+        if (isSupabaseOnlyMessagingEnabled()
+                && (req instanceof TLRPC.TL_messages_sendMessage
+                || req instanceof TLRPC.TL_messages_sendMedia)) {
+            if (msgObj != null) {
+                getMessagesStorage().markMessageAsSendError(msgObj.messageOwner, scheduled ? 1 : 0);
+                msgObj.messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
+                getNotificationCenter().postNotificationName(NotificationCenter.messageSendError, msgObj.getId());
+                processSentMessage(msgObj.getId());
+            }
+            return;
+        }
         if (req instanceof TLRPC.TL_messages_addPollAnswer) {
             TLRPC.TL_messages_addPollAnswer r = (TLRPC.TL_messages_addPollAnswer) req;
             if (r.answer.input_media instanceof TLRPC.TL_inputMediaUploadedDocument || r.answer.input_media instanceof TLRPC.TL_inputMediaUploadedPhoto) {
