@@ -27,6 +27,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.VlaChatRepository;
 import org.telegram.messenger.VlaSupabaseClient;
+import org.telegram.messenger.VlaSupabaseChannels;
 
 /**
  * VlaChati's Supabase-backed launcher and basic chat client.
@@ -176,6 +177,12 @@ public final class VlaChatActivity extends Activity {
         Button group = button("گروه جدید");
         header.addView(group, wrapParams());
         group.setOnClickListener(v -> createGroupDialog());
+        Button channel = button("کانال جدید");
+        header.addView(channel, wrapParams());
+        channel.setOnClickListener(v -> createChannelDialog());
+        Button browseChannels = button("کانال‌ها");
+        header.addView(browseChannels, wrapParams());
+        browseChannels.setOnClickListener(v -> showChannelsDirectory(""));
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         content.addView(listContainer, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -246,6 +253,149 @@ public final class VlaChatActivity extends Activity {
                                 }
                             });
                 }).show();
+    }
+
+
+    private void createChannelDialog() {
+        EditText title = field("نام کانال");
+        EditText description = field("توضیحات کانال (اختیاری)");
+        android.widget.CheckBox publicChannel = new android.widget.CheckBox(this);
+        publicChannel.setText("کانال عمومی و قابل جست‌وجو باشد");
+        publicChannel.setTextColor(DARK);
+        publicChannel.setChecked(true);
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(24, 12, 24, 4);
+        fields.addView(title);
+        fields.addView(description);
+        fields.addView(publicChannel);
+        new AlertDialog.Builder(this)
+                .setTitle("ساخت کانال در سوپابیس")
+                .setView(fields)
+                .setNegativeButton("لغو", null)
+                .setPositiveButton("ساخت کانال", (dialog, which) -> {
+                    VlaSupabaseChannels.createChannel(title.getText().toString(),
+                            description.getText().toString(), publicChannel.isChecked(),
+                            session, result -> {
+                                if (result.success) {
+                                    JSONObject channel = result.data;
+                                    String id = channel.optString("id", "");
+                                    String name = channel.optString("title", "کانال");
+                                    toast("کانال در سوپابیس ساخته شد");
+                                    if (!id.isEmpty()) openChat(id, name);
+                                } else {
+                                    toast("ساخت کانال ناموفق بود: " + safe(result.error));
+                                }
+                            });
+                }).show();
+    }
+
+    private void showChannelsDirectory(String initialQuery) {
+        stopMessageSync();
+        currentMessagesView = null;
+        currentMessagesScroll = null;
+        currentChatId = null;
+        buildBase();
+        LinearLayout header = addHeader("کانال‌های سوپابیس");
+        Button back = button("بازگشت");
+        header.addView(back, wrapParams());
+        back.setOnClickListener(v -> showChats());
+
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        EditText query = field("جست‌وجوی کانال عمومی");
+        query.setSingleLine(true);
+        query.setText(initialQuery == null ? "" : initialQuery);
+        searchRow.addView(query, new LinearLayout.LayoutParams(0, -2, 1));
+        Button search = button("جست‌وجو");
+        searchRow.addView(search, wrapParams());
+        content.addView(searchRow, marginParams());
+
+        listContainer = new LinearLayout(this);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+        content.addView(listContainer, new LinearLayout.LayoutParams(-1, 0, 1));
+        search.setOnClickListener(v -> loadChannelDirectory(query.getText().toString()));
+        query.setOnEditorActionListener((view, actionId, event) -> {
+            loadChannelDirectory(query.getText().toString());
+            return true;
+        });
+        loadChannelDirectory(query.getText().toString());
+    }
+
+    private void loadChannelDirectory(String searchText) {
+        if (listContainer == null || session == null) return;
+        listContainer.removeAllViews();
+        listContainer.addView(text("در حال دریافت کانال‌های سوپابیس…", 15, DARK, false));
+        VlaSupabaseChannels.loadMyChannels(session, mine -> {
+            if (!mine.success) {
+                if (listContainer != null) {
+                    listContainer.removeAllViews();
+                    listContainer.addView(text("دریافت کانال‌های من ناموفق بود: "
+                            + safe(mine.error), 14, DARK, false));
+                }
+                return;
+            }
+            VlaSupabaseChannels.searchPublicChannels(searchText, 40, session, found -> {
+                if (listContainer == null) return;
+                listContainer.removeAllViews();
+                if (!found.success) {
+                    listContainer.addView(text("جست‌وجوی کانال ناموفق بود: "
+                            + safe(found.error), 14, DARK, false));
+                    return;
+                }
+                JSONArray mineRows = mine.data;
+                JSONArray foundRows = found.data;
+                java.util.HashSet<String> myIds = new java.util.HashSet<>();
+                listContainer.addView(text("کانال‌های من", 17, PURPLE, true));
+                if (mineRows.length() == 0) {
+                    listContainer.addView(text("هنوز عضو کانالی نیستی.", 14, DARK, false));
+                }
+                for (int i = 0; i < mineRows.length(); i++) {
+                    JSONObject row = mineRows.optJSONObject(i);
+                    if (row == null) continue;
+                    String id = row.optString("id", "");
+                    String name = row.optString("title", "کانال");
+                    myIds.add(id);
+                    Button item = button(name + "  ·  کانال من");
+                    item.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+                    listContainer.addView(item, marginParams());
+                    item.setOnClickListener(v -> openChat(id, name));
+                }
+                TextView publicHeader = text("کانال‌های عمومی و قابل جست‌وجو", 17, PURPLE, true);
+                publicHeader.setPadding(0, 14, 0, 4);
+                listContainer.addView(publicHeader);
+                if (foundRows.length() == 0) {
+                    listContainer.addView(text("کانال عمومی‌ای با این جست‌وجو پیدا نشد.",
+                            14, DARK, false));
+                }
+                for (int i = 0; i < foundRows.length(); i++) {
+                    JSONObject row = foundRows.optJSONObject(i);
+                    if (row == null) continue;
+                    String id = row.optString("id", "");
+                    if (myIds.contains(id)) continue;
+                    String name = row.optString("title", "کانال");
+                    String description = row.optString("description", "");
+                    Button item = button(name + "  ·  عمومی");
+                    item.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+                    listContainer.addView(item, marginParams());
+                    item.setOnClickListener(v -> new AlertDialog.Builder(this)
+                            .setTitle(name)
+                            .setMessage(description.isEmpty()
+                                    ? "برای دیدن پیام‌های این کانال باید عضو شوی."
+                                    : description + "\\n\\nبرای دیدن پیام‌ها عضو کانال شو.")
+                            .setNegativeButton("بستن", null)
+                            .setPositiveButton("عضویت و مشاهده", (dialog, which) ->
+                                    VlaSupabaseChannels.joinPublicChannel(id, session, joined -> {
+                                        if (joined.success) {
+                                            toast("به کانال پیوستی");
+                                            openChat(id, name);
+                                        } else {
+                                            toast("عضویت ناموفق بود: " + safe(joined.error));
+                                        }
+                                    })).show());
+                }
+            });
+        });
     }
 
     private void openChat(String chatId, String title) {
