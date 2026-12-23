@@ -2770,7 +2770,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             allowLegacyGroups = arguments.getBoolean("allowLegacyGroups", true);
             allowChannels = arguments.getBoolean("allowChannels", true);
             allowUsers = arguments.getBoolean("allowUsers", true);
-            allowBots = arguments.getBoolean("allowBots", true);
+            allowBots = false; // VlaChati: Telegram bot selection is disabled.
             closeFragment = arguments.getBoolean("closeFragment", true);
             allowGlobalSearch = arguments.getBoolean("allowGlobalSearch", true);
             hasMainTabs = arguments.getBoolean("hasMainTabs", false);
@@ -4604,11 +4604,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 @Override
                 protected boolean showOpenBotButton() {
-                    return initialDialogsType == DIALOGS_TYPE_DEFAULT;
+                    return false; // VlaChati: hide Telegram bot launcher.
                 }
                 @Override
                 protected void onOpenBot(TLRPC.User bot) {
-                    MessagesController.getInstance(currentAccount).openApp(bot, 0);
+                    // Telegram bot launching is disabled in VlaChati.
                 }
             };
             viewPage.dialogsAdapter.setRecyclerListView(viewPage.listView);
