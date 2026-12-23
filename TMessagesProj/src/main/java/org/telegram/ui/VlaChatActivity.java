@@ -419,14 +419,6 @@ public final class VlaChatActivity extends Activity {
         header.addView(channelInfo, wrapParams());
         channelInfo.setVisibility(View.GONE);
         channelInfo.setOnClickListener(v -> showChannelActions(chatId, title));
-        VlaSupabaseChannels.loadChannel(chatId, session, channel -> {
-            if (channel.success && chatId.equals(currentChatId)) {
-                currentIsChannel = true;
-                currentCanPost = session.userId.equals(channel.data.optString("created_by", ""));
-                channelInfo.setVisibility(View.VISIBLE);
-            }
-        });
-
         ScrollView scroll = new ScrollView(this);
         LinearLayout messages = new LinearLayout(this);
         messages.setOrientation(LinearLayout.VERTICAL);
@@ -453,6 +445,7 @@ public final class VlaChatActivity extends Activity {
             if (channel.success && chatId.equals(currentChatId)) {
                 currentIsChannel = true;
                 currentCanPost = session.userId.equals(channel.data.optString("created_by", ""));
+                channelInfo.setVisibility(View.VISIBLE);
                 if (!currentCanPost) composer.setVisibility(View.GONE);
             }
         });
