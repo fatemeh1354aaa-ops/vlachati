@@ -160,6 +160,12 @@ public final class VlaSupabaseGroupCall {
             @Override public void onError(String error) {
                 if (!stopped) listener.onError(error);
             }
+            @Override public void onCallEnded() {
+                if (stopped) return;
+                stopped = true;
+                if (mesh != null) mesh.close();
+                listener.onEnded();
+            }
         });
         roster.join();
         mesh = new VlaAudioMesh(factory, localAudio, iceServers, session, callId, chatId,
