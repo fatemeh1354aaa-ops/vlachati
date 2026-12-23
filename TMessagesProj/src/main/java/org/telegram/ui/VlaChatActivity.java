@@ -5,6 +5,10 @@ import android.content.Intent;
 import android.net.Uri;
 import android.app.AlertDialog;
 import android.graphics.Color;
+import java.net.URL;
+import java.net.HttpURLConnection;
+import android.widget.ImageView;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
@@ -700,36 +704,108 @@ public final class VlaChatActivity extends Activity {
                     }
                 }
                 if (alreadyShown) continue;
-                Button open = button(("image".equals(mediaType) ? "🖼 " :
-                        "video".equals(mediaType) ? "▶ " :
-                        "audio".equals(mediaType) ? "♫ " : "📎 ") + fileName + " · مشاهده");
-                open.setTag(objectPath);
-                open.setTextColor(mine ? Color.WHITE : PURPLE);
-                open.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
-                        mine ? Color.rgb(91, 40, 190) : Color.WHITE));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.gravity = mine ? Gravity.RIGHT : Gravity.LEFT;
-                lp.setMargins(4, 0, 4, 8);
-                target.addView(open, lp);
-                open.setOnClickListener(v -> {
-                    open.setEnabled(false);
+
+                if ("image".equals(mediaType)) {
+                    ImageView preview = new ImageView(this);
+                    preview.setTag(objectPath);
+                    preview.setAdjustViewBounds(true);
+                    preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    preview.setBackgroundColor(Color.WHITE);
+                    LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(
+                            Math.round(getResources().getDisplayMetrics().density * 240),
+                            Math.round(getResources().getDisplayMetrics().density * 190));
+                    imageParams.gravity = mine ? Gravity.RIGHT : Gravity.LEFT;
+                    imageParams.setMargins(4, 2, 4, 10);
+                    target.addView(preview, imageParams);
                     VlaSupabaseMessaging.getMediaUrl(objectPath, session, url -> {
-                        open.setEnabled(true);
-                        if (!url.success || url.data == null) {
-                            toast("دریافت رسانه ناموفق بود: " + safe(url.error));
+                        if (!url.success || url.data == null || target != currentMessagesView) {
+                            preview.setContentDescription("بارگذاری تصویر ناموفق بود");
                             return;
                         }
-                        try {
-                            Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url.data));
-                            startActivity(view);
-                        } catch (Exception e) {
-                            toast("برنامه‌ای برای بازکردن این فایل پیدا نشد.");
-                        }
+                        preview.setOnClickListener(v -> openSupabaseMedia(url.data));
+                        new Thread(() -> {
+                            android.graphics.Bitmap bitmap = null;
+                            HttpURLConnection connection = null;
+                            try {
+                                connection = (HttpURLConnection) new URL(url.data).openConnection();
+                                connection.setConnectTimeout(12000);
+                                connection.setReadTimeout(15000);
+                                connection.setInstanceFollowRedirects(true);
+                                try (java.io.InputStream stream = connection.getInputStream();
+                                     ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                                    byte[] buffer = new byte[8192];
+                                    int count;
+                                    while ((count = stream.read(buffer)) != -1) {
+                                        if (bytes.size() + count > 8 * 1024 * 1024) {
+                                            throw new Exception("Image is too large to preview");
+                                        }
+                                        bytes.write(buffer, 0, count);
+                                    }
+                                    byte[] data = bytes.toByteArray();
+                                    android.graphics.BitmapFactory.Options bounds =
+                                            new android.graphics.BitmapFactory.Options();
+                                    bounds.inJustDecodeBounds = true;
+                                    android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+                                    int sample = 1;
+                                    while (bounds.outWidth / sample > 900 || bounds.outHeight / sample > 900) {
+                                        sample *= 2;
+                                    }
+                                    android.graphics.BitmapFactory.Options options =
+                                            new android.graphics.BitmapFactory.Options();
+                                    options.inSampleSize = sample;
+                                    bitmap = android.graphics.BitmapFactory.decodeByteArray(
+                                            data, 0, data.length, options);
+                                }
+                            } catch (Exception ignored) {
+                            } finally {
+                                if (connection != null) connection.disconnect();
+                            }
+                            final android.graphics.Bitmap loaded = bitmap;
+                            runOnUiThread(() -> {
+                                if (loaded != null && target == currentMessagesView
+                                        && objectPath.equals(preview.getTag())) {
+                                    preview.setImageBitmap(loaded);
+                                } else if (loaded == null) {
+                                    preview.setContentDescription("تصویر قابل نمایش نیست");
+                                }
+                            });
+                        }).start();
                     });
-                });
+                } else {
+                    Button open = button(("video".equals(mediaType) ? "▶ " :
+                            "audio".equals(mediaType) ? "♫ " : "📎 ") + fileName + " · مشاهده");
+                    open.setTag(objectPath);
+                    open.setTextColor(mine ? Color.WHITE : PURPLE);
+                    open.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                            mine ? Color.rgb(91, 40, 190) : Color.WHITE));
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.gravity = mine ? Gravity.RIGHT : Gravity.LEFT;
+                    lp.setMargins(4, 0, 4, 8);
+                    target.addView(open, lp);
+                    open.setOnClickListener(v -> {
+                        open.setEnabled(false);
+                        VlaSupabaseMessaging.getMediaUrl(objectPath, session, url -> {
+                            open.setEnabled(true);
+                            if (!url.success || url.data == null) {
+                                toast("دریافت رسانه ناموفق بود: " + safe(url.error));
+                                return;
+                            }
+                            openSupabaseMedia(url.data);
+                        });
+                    });
+                }
             }
         });
+    }
+
+    private void openSupabaseMedia(String mediaUrl) {
+        try {
+            Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(mediaUrl));
+            startActivity(view);
+        } catch (Exception e) {
+            toast("برنامه‌ای برای بازکردن این فایل پیدا نشد.");
+        }
     }
 
     private void startMessageSync() {
