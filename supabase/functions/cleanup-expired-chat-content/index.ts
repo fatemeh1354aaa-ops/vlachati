@@ -17,11 +17,25 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   const url = Deno.env.get("SUPABASE_URL");
+  const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
   const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
-  const secretKey = secretKeys.default;
-  if (!url || !secretKey || req.headers.get("apikey") !== secretKey) {
+  const publishableKey = publishableKeys.default ?? Deno.env.get("SUPABASE_ANON_KEY");
+  const secretKey = secretKeys.default ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const cleanupToken = req.headers.get("x-cleanup-token");
+
+  if (!url || !publishableKey || !secretKey || !cleanupToken) {
     return json({ error: "Unauthorized" }, 401);
   }
+
+  // The token is generated inside Supabase Vault and is never stored in app code.
+  const verifier = createClient(url, publishableKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const { data: validToken, error: tokenError } = await verifier.rpc(
+    "is_valid_vlachati_cleanup_token",
+    { p_token: cleanupToken },
+  );
+  if (tokenError || validToken !== true) return json({ error: "Unauthorized" }, 401);
 
   const supabase = createClient(url, secretKey, {
     auth: { autoRefreshToken: false, persistSession: false },
