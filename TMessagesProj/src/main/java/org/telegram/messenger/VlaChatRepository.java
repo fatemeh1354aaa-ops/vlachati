@@ -109,7 +109,7 @@ public final class VlaChatRepository {
                         callback.onComplete(VlaSupabaseClient.Result.fail(
                                 memberResult.error, memberResult.statusCode));
                     }
-                }, callback), callback);
+                }), callback);
     }
 
     /** Create a one-to-one chat; the creator is made owner before the peer is added. */
@@ -139,8 +139,8 @@ public final class VlaChatRepository {
                             callback.onComplete(VlaSupabaseClient.Result.fail(
                                     peerResult.error, peerResult.statusCode));
                         }
-                    }, callback);
-                }, callback), callback);
+                    });
+                }), callback);
     }
 
     /** Add a member to a chat. Supabase RLS verifies that the caller is allowed to do so. */
